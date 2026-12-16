@@ -1,0 +1,46 @@
+"""Speech to text with faster-whisper. Runs fully on this PC."""
+from __future__ import annotations
+
+import numpy as np
+
+from .config import MODELS_DIR, Config
+
+# Whisper invents these on silence or noise; drop them.
+_HALLUCINATIONS = {"", "you", "thank you.", "thanks for watching!", "thank you for watching.", ".", "bye."}
+
+
+class Transcriber:
+    def __init__(self, cfg: Config):
+        from faster_whisper import WhisperModel
+
+        self.language = cfg.stt_language or None
+        cache = str(MODELS_DIR / "whisper")
+        self.model = None
+        attempts = []
+        if cfg.stt_device in ("auto", "cuda"):
+            attempts.append(("cuda", "float16"))
+        if cfg.stt_device in ("auto", "cpu"):
+            attempts.append(("cpu", "int8"))
+        last_error: Exception | None = None
+        for device, compute in attempts:
+            try:
+                model = WhisperModel(cfg.stt_model, device=device, compute_type=compute, download_root=cache)
+                # CUDA can load and still fail at first use when its DLLs are missing: prove it works.
+                list(model.transcribe(np.zeros(16000, dtype=np.float32), language=self.language)[0])
+                self.model, self.device = model, device
+                break
+            except Exception as exc:  # fall through to the next device
+                last_error = exc
+        if self.model is None:
+            raise RuntimeError(f"Could not load speech model {cfg.stt_model!r}: {last_error}")
+
+    def transcribe(self, audio: np.ndarray) -> str:
+        """audio: float32 mono 16 kHz. Returns the text, or '' if nothing was said."""
+        if len(audio) < 16000 * 0.25:
+            return ""
+        segments, _ = self.model.transcribe(
+            audio, language=self.language, beam_size=1, vad_filter=True,
+            condition_on_previous_text=False,
+        )
+        text = " ".join(s.text.strip() for s in segments if s.no_speech_prob < 0.8).strip()
+        return "" if text.lower() in _HALLUCINATIONS else text

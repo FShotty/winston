@@ -1,0 +1,11 @@
+anthropic
+faster-whisper
+kokoro-onnx
+mss
+numpy
+pillow
+pyautogui
+pynput
+pyperclip
+sounddevice
+soundfile
