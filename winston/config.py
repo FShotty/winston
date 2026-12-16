@@ -18,6 +18,7 @@ class Config:
     hotkey_read_selection: str = "ctrl+alt+r"  # read the selected text aloud
     hotkey_listen: str = "ctrl+alt+h"       # turn the always-listening microphone on or off
     hotkey_new_chat: str = "ctrl+alt+n"      # forget the conversation and start over
+    hotkey_settings: str = "ctrl+alt+s"      # open the settings and usage window
     # Esc always stops speech, cancels a recording, and stops Claude mid-task.
 
     # Speech to text (faster-whisper)

@@ -1,16 +1,20 @@
 """Winston: voice in, Claude in the middle, voice out."""
 from __future__ import annotations
 
+import os
 import queue
+import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 from typing import Callable
 
 import numpy as np
 
 from . import config as config_module
 from . import inject, wake
+from .config import ROOT
 from .audio import HandsFree, Recorder
 from .brain import Brain
 from .hotkeys import Hotkeys
@@ -25,6 +29,7 @@ class App:
         self.overlay = Overlay()
         self.jobs: queue.Queue[Callable[[], None]] = queue.Queue()
         self.brain: Brain | None = None
+        self.tray = None
 
         self.overlay.set("thinking", "Loading speech models (first run downloads them)...")
         self.stt: Transcriber | None = None
@@ -54,6 +59,7 @@ class App:
                 self.cfg.hotkey_read_selection: lambda: self.jobs.put(self._read_selection),
                 self.cfg.hotkey_listen: lambda: self.jobs.put(self._toggle_listening),
                 self.cfg.hotkey_new_chat: self._new_chat,
+                self.cfg.hotkey_settings: self.open_settings,
             },
             on_escape=self._escape,
         )
@@ -84,7 +90,47 @@ class App:
               f"{self.cfg.hotkey_listen} toggles it). "
               f"Hold {self.cfg.hotkey_assistant} to talk, {self.cfg.hotkey_dictate} to dictate, "
               f"{self.cfg.hotkey_read_selection} to read the selection aloud, Esc to stop.")
+        try:
+            from . import tray
+            self.tray = tray.start(self)
+        except Exception as exc:
+            print(f"[tray] no tray icon: {exc!r}")
         self._idle(f'Ready. Say "Hey {self.name}"' if self.handsfree.active else "Ready")
+
+    # ---- the app window ----------------------------------------------------
+
+    def open_settings(self) -> None:
+        """Open the settings and usage window. Safe to call from any thread."""
+        from .settings_ui import SettingsWindow
+        self.overlay.root.after(0, lambda: SettingsWindow.show(self))
+
+    def workspace_path(self) -> Path:
+        path = Path(self.cfg.workspace).expanduser()
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def quit(self) -> None:
+        self._shutdown()
+        os._exit(0)
+
+    def restart(self) -> None:
+        """Start a fresh copy (picking up new settings) and exit this one."""
+        self._shutdown()
+        release_single_instance()
+        subprocess.Popen([sys.executable, "-m", "winston"], cwd=ROOT)
+        os._exit(0)
+
+    def _shutdown(self) -> None:
+        if self.brain:
+            self.brain.interrupt()
+        if self.tts:
+            self.tts.stop()
+        self.handsfree.stop()
+        if self.tray is not None:
+            try:
+                self.tray.stop()  # otherwise a dead icon lingers by the clock
+            except Exception:
+                pass
 
     def _worker(self) -> None:
         while True:
@@ -414,6 +460,25 @@ def selftest() -> int:
     return 1 if failures else 0
 
 
+_mutex = None
+
+
+def claim_single_instance() -> bool:
+    """Two copies would both hear the microphone and both answer. Allow only one."""
+    global _mutex
+    import ctypes
+    _mutex = ctypes.windll.kernel32.CreateMutexW(None, False, "WinstonVoiceAssistant")
+    return ctypes.windll.kernel32.GetLastError() != 183  # ERROR_ALREADY_EXISTS
+
+
+def release_single_instance() -> None:
+    global _mutex
+    if _mutex:
+        import ctypes
+        ctypes.windll.kernel32.CloseHandle(_mutex)
+        _mutex = None
+
+
 def main() -> None:
     if "--selftest" in sys.argv:
         sys.exit(selftest())
@@ -422,11 +487,18 @@ def main() -> None:
         ctypes.windll.shcore.SetProcessDpiAwareness(2)
     except Exception:
         pass
-    # Two copies would both hear the microphone and both answer. Allow only one.
-    import ctypes
-    _single_instance = ctypes.windll.kernel32.CreateMutexW(None, False, "WinstonVoiceAssistant")  # noqa: F841
-    if ctypes.windll.kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
-        print("Winston is already running. Close the other window first (or press Ctrl+C in it), then start again.")
+    if sys.stdout is None:  # started from the shortcut, with no console: keep a log file instead
+        log = open(ROOT / "winston.log", "a", encoding="utf-8", buffering=1)
+        sys.stdout = sys.stderr = log
+        print(f"\n--- started {time.strftime('%Y-%m-%d %H:%M:%S')} ---")
+    if not claim_single_instance():
+        print("Winston is already running. Use its icon by the clock, or quit it first.")
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, "Winston is already running.\nLook for the W icon by the clock.",
+                                             "Winston", 0x40)
+        except Exception:
+            pass
         sys.exit(1)
     config_module.load_env()
     config_module.write_default()

@@ -24,6 +24,13 @@ from winston.computer import Computer, _combo, fit_size  # noqa: E402
 from winston.config import Config  # noqa: E402
 from winston.tools import Tools  # noqa: E402
 
+# Never let test traffic land in the real usage log or settings file.
+from winston import settings_ui, usage  # noqa: E402
+
+_scratch = Path(tempfile.mkdtemp())
+usage.LOG_PATH = _scratch / "usage.jsonl"
+settings_ui.CONFIG_PATH = _scratch / "config.json"
+
 passed = 0
 
 
@@ -368,5 +375,49 @@ feed(1.0, 0.05)                       # normal speech once Winston is silent
 feed(1.2, 0.002)
 _time.sleep(0.2)
 check("normal listening works again afterwards", len(events) == 1 and events[0].startswith("utterance"), str(events))
+
+# ---- usage and settings -----------------------------------------------------------
+print("usage and settings")
+import datetime  # noqa: E402
+import json  # noqa: E402
+
+usage.LOG_PATH = _scratch / "usage2.jsonl"
+check("Opus 5.5 pricing: 1M in + 1M out = $24", abs(usage.cost_of("claude-opus-5-5", 1_000_000, 1_000_000, 0, 0) - 24) < 1e-9)
+check("fast mode doubles it", abs(usage.cost_of("claude-opus-5-5", 1_000_000, 1_000_000, 0, 0, fast=True) - 48) < 1e-9)
+check("cached input is far cheaper", usage.cost_of("claude-opus-5-5", 0, 0, 1_000_000, 0) == 0.20)
+check("Sonnet 5.5 is not priced as Sonnet 5", abs(usage.cost_of("claude-sonnet-5-5", 0, 0, 1_000_000, 0) - 0.10) < 1e-9)
+check("an unknown model has no price", usage.cost_of("some-future-model", 5, 5, 0, 0) is None)
+usage.record("claude-opus-5-5", NS(input_tokens=1000, output_tokens=200, cache_read_input_tokens=5000, cache_creation_input_tokens=0))
+usage.record("claude-haiku-5-5", NS(input_tokens=2000, output_tokens=100, cache_read_input_tokens=None, cache_creation_input_tokens=None))
+usage.record("mystery-model", NS(input_tokens=10, output_tokens=10))
+old = {"time": (datetime.datetime.now() - datetime.timedelta(days=30)).isoformat(), "model": "claude-opus-5-5",
+       "input": 1_000_000, "output": 0, "cache_read": 0, "cache_write": 0, "cost": 4.0}
+with usage.LOG_PATH.open("a", encoding="utf-8") as fh:
+    fh.write(json.dumps(old) + "\n{broken line\n")
+report = usage.summary()
+today, week, ever = (report["periods"][k] for k in ("Today", "Last 7 days", "All time"))
+check("today counts today's calls only", today["calls"] == 3 and week["calls"] == 3 and ever["calls"] == 4)
+check("tokens in includes cached tokens", today["input"] == 1000 + 5000 + 2000 + 10)
+expected = (1000 * 4 + 200 * 20 + 5000 * 0.2) / 1e6 + (2000 * 0.1 + 100 * 0.5) / 1e6
+check("costs add up", abs(today["cost"] - expected) < 1e-9 and abs(ever["cost"] - expected - 4.0) < 1e-9, str(today))
+check("unpriced calls are flagged, not counted as free", today["unpriced"] == 1)
+check("usage is broken down by model", report["models"]["claude-opus-5-5"]["calls"] == 2
+      and report["models"]["claude-haiku-5-5"]["calls"] == 1)
+
+settings_ui.CONFIG_PATH.write_text(json.dumps({"_help": "x", "tts_speed": 1.3}), encoding="utf-8")
+kept = settings_ui.save_overrides({"claude_model": "claude-sonnet-5-5", "claude_effort": "low", "tts_speed": 1.1})
+check("only non-default settings are stored", kept == {"_help": "x", "claude_model": "claude-sonnet-5-5"}, str(kept))
+
+with tempfile.TemporaryDirectory() as tmp:
+    bh, reqs = make_brain([FakeStream("Hi.", [text_block("Hi.")], "end_turn")], tmp)
+    bh.cfg.claude_model, bh.cfg.claude_fast = "claude-haiku-5-5", True
+    bh.respond("hello", lambda s: None)
+    kw = reqs[0]["kwargs"]
+    check("Haiku is sent without fallback or fast mode", "fallbacks" not in kw and "speed" not in kw and "betas" not in kw)
+    bo, reqs = make_brain([FakeStream("Hi.", [text_block("Hi.")], "end_turn")], tmp)
+    bo.cfg.claude_fast = True
+    bo.respond("hello", lambda s: None)
+    kw = reqs[0]["kwargs"]
+    check("Opus 5.5 gets fallback, and fast mode when switched on", kw.get("fallbacks") == "default" and kw.get("speed") == "fast")
 
 print(f"\n{passed} checks passed")

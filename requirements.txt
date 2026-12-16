@@ -6,6 +6,7 @@ numpy
 pillow
 pyautogui
 pynput
+pystray
 pyperclip
 sounddevice
 soundfile

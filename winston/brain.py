@@ -12,6 +12,7 @@ import anthropic
 import pyautogui
 
 from . import tools as tools_module
+from . import usage
 from .computer import Computer
 from .config import Config
 from .tools import Tools
@@ -172,6 +173,10 @@ class Brain:
             self._context_tokens = message.usage.input_tokens + message.usage.output_tokens + (
                 message.usage.cache_read_input_tokens or 0) + (message.usage.cache_creation_input_tokens or 0)
             self.messages.append({"role": "assistant", "content": message.content})
+            try:  # bookkeeping must never break a conversation
+                usage.record(getattr(message, "model", None) or self.cfg.claude_model, message.usage, self._fast())
+            except Exception as exc:
+                print(f"[brain] could not record usage: {exc!r}")
 
             if message.stop_reason == "refusal":
                 say("I can't help with that one.")
@@ -187,9 +192,16 @@ class Brain:
             self.messages.append({"role": "user", "content": self._run_calls(calls)})
         say("I've hit my step limit for one request, so I'm stopping here.")
 
+    def _fast(self) -> bool:
+        """Fast mode is only offered on some models; asking for it elsewhere is an error."""
+        return self.cfg.claude_fast and self.cfg.claude_model.startswith(("claude-opus-5-5", "claude-fable-5-2"))
+
     def _request(self, say: Callable[[str], None]):
         buffer = ""
-        extra = {"speed": "fast"} if self.cfg.claude_fast else {}
+        extra: dict = {"speed": "fast"} if self._fast() else {}
+        if not self.cfg.claude_model.startswith("claude-haiku"):  # Haiku has no server-side fallback
+            # If a safety classifier declines a request, let the API retry on a fallback model.
+            extra.update(betas=["server-side-fallback-2026-07-01"], fallbacks="default")
         with self.client.beta.messages.stream(
             **extra,
             model=self.cfg.claude_model,
@@ -200,9 +212,6 @@ class Brain:
             thinking={"type": "adaptive"},
             output_config={"effort": self.cfg.claude_effort},
             cache_control={"type": "ephemeral"},
-            # If a safety classifier declines a request, let the API retry on a fallback model.
-            betas=["server-side-fallback-2026-07-01"],
-            fallbacks="default",
         ) as stream:
             for delta in stream.text_stream:
                 if self.cancel.is_set():

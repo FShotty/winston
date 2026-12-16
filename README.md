@@ -30,6 +30,20 @@ API usage is billed to your Claude Console account, separately from a claude.ai 
 
 The first run downloads the speech models (about 800 MB) into `models/`.
 
+## The app
+
+Winston lives as a **W** icon by the clock. Click it (or press `Ctrl+Alt+S`) for the Winston window:
+
+- **Usage**: which model is in use, how many requests and tokens went to Claude today, this
+  week and in total, and an estimated cost. Estimates use list prices; your real bill is in the
+  Claude Console.
+- **Talking / Voice / Claude**: the settings, including the name, the voice, the model, thinking
+  effort and fast mode. "Save and restart" applies them.
+- **App**: add Winston to the Start menu and desktop (it then starts with no console window),
+  open the log, start a new conversation, quit.
+
+Right-click the icon to mute the microphone or quit.
+
 ## Talking to Winston
 
 No keys needed. Say the name once to start a conversation, then just talk.
@@ -77,6 +91,7 @@ the speakers down, or use headphones; if it never hears you cut in, lower `barge
 | `Ctrl+Alt+R` | Read the selected text aloud. |
 | `Ctrl+Alt+H` | Turn the always-listening microphone off or on. |
 | `Ctrl+Alt+N` | Start a new conversation. |
+| `Ctrl+Alt+S` | Open the settings and usage window. |
 | `Esc` | Stop: cuts off speech, cancels a recording, halts Claude mid-task. |
 
 Throwing the mouse into a corner of the screen also halts Claude.

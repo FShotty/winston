@@ -5,3 +5,6 @@ __pycache__/
 config.json
 .env
 .claude/
+usage.jsonl
+winston.log
+winston.ico
