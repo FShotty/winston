@@ -308,6 +308,12 @@ def main() -> None:
         ctypes.windll.shcore.SetProcessDpiAwareness(2)
     except Exception:
         pass
+    # Two copies would both hear the microphone and both answer. Allow only one.
+    import ctypes
+    _single_instance = ctypes.windll.kernel32.CreateMutexW(None, False, "WinstonVoiceAssistant")  # noqa: F841
+    if ctypes.windll.kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
+        print("Winston is already running. Close the other window first (or press Ctrl+C in it), then start again.")
+        sys.exit(1)
     config_module.load_env()
     config_module.write_default()
     App().run()
