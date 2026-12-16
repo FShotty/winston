@@ -1,8 +1,16 @@
+<p align="center"><img src="docs/logo.png" width="96" alt="Winston logo: a gold bow tie"></p>
+
 # Winston
 
 A hands-off voice assistant for Windows, powered by Claude. Say "Hey Winston, open my Google
 Calendar" and it answers out loud, opens apps and websites, drives the mouse and keyboard, and
 builds things for you. Speech recognition and speech output run entirely on your PC.
+
+![The Winston window: status, today's usage and the conversation so far](docs/home.png)
+
+![Choosing the Claude model and thinking effort](docs/settings.png)
+
+The figures and conversation in the screenshots are sample data.
 
 ## Status
 
