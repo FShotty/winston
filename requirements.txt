@@ -1,4 +1,5 @@
 anthropic
+customtkinter
 faster-whisper
 kokoro-onnx
 mss
@@ -6,8 +7,8 @@ numpy
 pillow
 pyautogui
 pynput
-pystray
 pyperclip
+pystray
 sounddevice
 soundfile
 # NVIDIA graphics cards only: lets speech recognition run on the GPU. Safe to remove otherwise.

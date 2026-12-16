@@ -1,14 +1,32 @@
-"""A small always-on-top status pill at the bottom of the screen."""
+"""A small always-on-top status pill at the bottom of the screen, and the Allow/Deny dialog."""
 from __future__ import annotations
 
 import queue
 import tkinter as tk
 
-_COLORS = {
-    "idle": "#6b7280", "listening": "#ef4444", "transcribing": "#f59e0b",
-    "thinking": "#8b5cf6", "speaking": "#10b981", "handsfree": "#3b82f6",
-    "error": "#ef4444",
-}
+import customtkinter as ctk
+
+from . import theme as t
+
+ctk.set_appearance_mode("dark")
+
+
+def _dress(win) -> None:
+    """Dark title bar and the Winston icon, without hiding the window. Cosmetic: never fatal."""
+    try:
+        import ctypes
+        win.update_idletasks()
+        hwnd = ctypes.windll.user32.GetParent(win.winfo_id())
+        dark = ctypes.c_int(1)
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(dark), ctypes.sizeof(dark))
+        from .config import ROOT
+        from .tray import icon_image
+        icon = ROOT / "winston.ico"
+        if not icon.exists():
+            icon_image(256).save(icon, format="ICO", sizes=[(256, 256), (48, 48), (32, 32), (16, 16)])
+        win.iconbitmap(str(icon))
+    except Exception:
+        pass
 
 
 class Overlay:
@@ -19,17 +37,24 @@ class Overlay:
         self.root = tk.Tk()
         self.root.overrideredirect(True)
         self.root.attributes("-topmost", True)
-        self.root.attributes("-alpha", 0.92)
-        self.root.configure(bg="#111827")
-        frame = tk.Frame(self.root, bg="#111827", padx=14, pady=8)
-        frame.pack()
-        self.dot = tk.Label(frame, text="●", fg=_COLORS["idle"], bg="#111827", font=("Segoe UI", 12))
-        self.dot.pack(side="left")
-        self.label = tk.Label(frame, text="", fg="#f9fafb", bg="#111827", font=("Segoe UI", 10),
-                              wraplength=640, justify="left")
-        self.label.pack(side="left", padx=(8, 0))
+        self.root.attributes("-alpha", 0.96)
+        self.root.configure(bg=t.KEY)
+        try:
+            self.root.attributes("-transparentcolor", t.KEY)  # rounded corners
+        except tk.TclError:
+            pass
+        pill = ctk.CTkFrame(self.root, fg_color=t.CARD, bg_color=t.KEY, corner_radius=22,
+                            border_width=1, border_color=t.BORDER)
+        pill.pack()
+        self.dot = ctk.CTkLabel(pill, text="●", text_color=t.STATE_COLORS["idle"], width=16,
+                                font=ctk.CTkFont(family=t.FONT, size=13))
+        self.dot.pack(side="left", padx=(18, 0), pady=10)
+        self.label = ctk.CTkLabel(pill, text="", text_color=t.TEXT, wraplength=640, justify="left",
+                                  font=ctk.CTkFont(family=t.FONT, size=14))
+        self.label.pack(side="left", padx=(8, 20), pady=10)
         self._hide_job = None
         self._finish_dialog = None
+        self.voice_hint = False  # the app turns this on when spoken yes/no is available
         self.root.withdraw()
         self.root.after(50, self._drain)
 
@@ -51,19 +76,25 @@ class Overlay:
         self.root.after(0, lambda: self._finish_dialog and self._finish_dialog(value))
 
     def _dialog(self, title: str, detail: str, answer: queue.Queue, timeout: float) -> None:
-        win = tk.Toplevel(self.root)
+        win = tk.Toplevel(self.root, bg=t.BG)
+        win.withdraw()  # build it hidden, show it finished
         win.title("Winston needs your OK")
         win.attributes("-topmost", True)
-        win.configure(bg="#111827", padx=18, pady=14)
         win.resizable(False, False)
-        tk.Label(win, text=title, fg="#f9fafb", bg="#111827", font=("Segoe UI", 11, "bold"),
-                 wraplength=520, justify="left").pack(anchor="w")
+        body = ctk.CTkFrame(win, fg_color=t.BG, bg_color=t.BG)
+        body.pack(padx=24, pady=22)
+        ctk.CTkLabel(body, text="WINSTON WANTS TO", text_color=t.MUTED,
+                     font=ctk.CTkFont(family=t.FONT, size=11, weight="bold")).pack(anchor="w")
+        ctk.CTkLabel(body, text=title, text_color=t.TEXT, wraplength=520, justify="left",
+                     font=ctk.CTkFont(family=t.FONT, size=17, weight="bold")).pack(anchor="w", pady=(2, 0))
         if detail:
-            box = tk.Text(win, height=min(8, detail.count("\n") + 1 + len(detail) // 70), width=70, wrap="word",
-                          bg="#1f2937", fg="#e5e7eb", font=("Consolas", 10), relief="flat", padx=8, pady=6)
+            lines = min(8, detail.count("\n") + 1 + len(detail) // 64)
+            box = ctk.CTkTextbox(body, width=540, height=24 + 20 * lines, wrap="word", fg_color=t.CARD,
+                                 text_color=t.TEXT, border_width=1, border_color=t.BORDER, corner_radius=12,
+                                 font=ctk.CTkFont(family="Consolas", size=13))
             box.insert("1.0", detail)
             box.configure(state="disabled")
-            box.pack(pady=(10, 0))
+            box.pack(pady=(14, 0))
         done = {"answered": False}
 
         def finish(value: bool) -> None:
@@ -74,16 +105,27 @@ class Overlay:
                 win.destroy()
 
         self._finish_dialog = finish
-        buttons = tk.Frame(win, bg="#111827")
-        buttons.pack(anchor="e", pady=(14, 0))
-        tk.Button(buttons, text="Deny", width=10, command=lambda: finish(False)).pack(side="left", padx=(0, 8))
-        tk.Button(buttons, text="Allow", width=10, command=lambda: finish(True)).pack(side="left")
+        buttons = ctk.CTkFrame(body, fg_color="transparent")
+        buttons.pack(fill="x", pady=(18, 0))
+        ctk.CTkLabel(buttons, text="Or say yes or no" if self.voice_hint else "", text_color=t.FAINT,
+                     font=ctk.CTkFont(family=t.FONT, size=12)).pack(side="left")
+        ctk.CTkButton(buttons, text="Allow", width=110, height=38, corner_radius=10, fg_color=t.ACCENT,
+                      hover_color=t.ACCENT_HOVER, text_color="#0B0D12",
+                      font=ctk.CTkFont(family=t.FONT, size=14, weight="bold"),
+                      command=lambda: finish(True)).pack(side="right")
+        ctk.CTkButton(buttons, text="Deny", width=110, height=38, corner_radius=10, fg_color="transparent",
+                      hover_color=t.CARD, border_width=1, border_color=t.BORDER, text_color=t.TEXT,
+                      font=ctk.CTkFont(family=t.FONT, size=14),
+                      command=lambda: finish(False)).pack(side="right", padx=10)
         win.protocol("WM_DELETE_WINDOW", lambda: finish(False))
         win.after(int(timeout * 1000), lambda: finish(False))
         win.update_idletasks()
         x = (win.winfo_screenwidth() - win.winfo_reqwidth()) // 2
         y = (win.winfo_screenheight() - win.winfo_reqheight()) // 3
         win.geometry(f"+{x}+{y}")
+        _dress(win)
+        win.deiconify()
+        win.lift()
 
     def run(self) -> None:
         self.root.mainloop()
@@ -103,7 +145,7 @@ class Overlay:
         if self._hide_job:
             self.root.after_cancel(self._hide_job)
             self._hide_job = None
-        self.dot.configure(fg=_COLORS.get(state, _COLORS["idle"]))
+        self.dot.configure(text_color=t.STATE_COLORS.get(state, t.STATE_COLORS["idle"]))
         self.label.configure(text=text or state.capitalize())
         self.root.deiconify()
         self.root.update_idletasks()

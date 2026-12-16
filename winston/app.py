@@ -27,6 +27,7 @@ class App:
     def __init__(self):
         self.cfg = config_module.load()
         self.overlay = Overlay()
+        self.overlay.voice_hint = self.cfg.voice_confirm
         self.jobs: queue.Queue[Callable[[], None]] = queue.Queue()
         self.brain: Brain | None = None
         self.tray = None
