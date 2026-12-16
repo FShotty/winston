@@ -15,7 +15,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import settings_ui, usage
+from . import settings_ui, system, usage
 from .config import CONFIG_PATH, ROOT
 
 UI_FILE = Path(__file__).parent / "ui" / "index.html"
@@ -39,6 +39,7 @@ class WindowServer:
         app, cfg = self.app, self.app.cfg
         overlay_state, overlay_text = getattr(app.overlay, "state", ("idle", ""))
         model = next((m for m in settings_ui.MODELS if m["id"] == cfg.claude_model), None)
+        key = system.key_label
         return {
             "name": app.name,
             "status": {
@@ -58,10 +59,12 @@ class WindowServer:
             "models": settings_ui.MODELS,
             "voices": settings_ui.voices(app),
             "hotkeys": [
-                ["Talk to " + app.name, "hold " + cfg.hotkey_assistant], ["Dictate into any app", "hold " + cfg.hotkey_dictate],
-                ["Read selected text aloud", cfg.hotkey_read_selection], ["Microphone on / off", cfg.hotkey_listen],
-                ["New conversation", cfg.hotkey_new_chat], ["Open this window", cfg.hotkey_settings], ["Stop everything", "esc"],
+                ["Talk to " + app.name, "hold " + key(cfg.hotkey_assistant)], ["Dictate into any app", "hold " + key(cfg.hotkey_dictate)],
+                ["Read selected text aloud", key(cfg.hotkey_read_selection)], ["Microphone on / off", key(cfg.hotkey_listen)],
+                ["New conversation", key(cfg.hotkey_new_chat)], ["Open this window", key(cfg.hotkey_settings)], ["Stop everything", "esc"],
             ],
+            "shortcut_label": system.SHORTCUT_LABEL,
+            "computer": "Mac" if system.MAC else "PC",
         }
 
     def save(self, body: dict) -> dict:
@@ -89,15 +92,18 @@ class WindowServer:
                 made = settings_ui.make_shortcuts()
             except Exception as exc:
                 return {"ok": False, "message": f"Couldn't create the shortcuts: {exc}"}
-            return {"ok": True, "message": f"Added {len(made)} shortcuts: Start menu and desktop."}
+            where = "Start menu and desktop" if system.WINDOWS else "a Winston file on your desktop; double-click it to start"
+            return {"ok": True, "message": f"Added {where}."}
         elif name == "open_log":
             return self._open(ROOT / "winston.log")
         elif name == "open_config":
             return self._open(CONFIG_PATH)
         elif name == "open_folder":
-            os.startfile(app.workspace_path())
+            system.open_target(str(app.workspace_path()))
         elif name == "billing":
-            os.startfile(BILLING_URL)
+            system.open_target(BILLING_URL)
+        elif name == "show":
+            app.open_settings()
         elif name == "restart":
             threading.Timer(0.4, lambda: app.restart(reopen_window=True)).start()
         elif name == "quit":
@@ -110,7 +116,7 @@ class WindowServer:
     def _open(path: Path) -> dict:
         if not path.exists():
             return {"ok": False, "message": f"{path.name} doesn't exist yet."}
-        subprocess.Popen(["notepad.exe", str(path)])
+        system.open_in_editor(path)
         return {"ok": True, "message": ""}
 
     # ---- plumbing -------------------------------------------------------------

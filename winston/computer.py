@@ -1,4 +1,4 @@
-"""Runs Claude's computer-use actions (screenshot, mouse, keyboard) on this PC.
+"""Runs Claude's computer-use actions (screenshot, mouse, keyboard) on this computer.
 
 Implements the members of the `computer_toolset_20260801` toolset. Claude works in
 the pixel space of the screenshots we send, which are scaled down to fit the model's
@@ -15,7 +15,7 @@ import mss
 import pyautogui
 from PIL import Image
 
-from . import inject
+from . import inject, system
 
 pyautogui.FAILSAFE = True  # slamming the mouse into a screen corner aborts the action
 
@@ -24,12 +24,13 @@ _MAX_EDGE = 2576
 _MAX_TOKENS = 4784
 
 _KEYS = {
-    "return": "enter", "escape": "esc", "backspace": "backspace", "super": "win", "cmd": "win",
-    "meta": "win", "windows": "win", "control": "ctrl", "page_down": "pagedown", "page_up": "pageup",
+    "return": "enter", "escape": "esc", "backspace": "backspace",
+    "control": "ctrl", "page_down": "pagedown", "page_up": "pageup",
     "next": "pagedown", "prior": "pageup", "del": "delete", "ins": "insert", "caps_lock": "capslock",
     "print": "printscreen", "minus": "-", "plus": "+", "equal": "=", "comma": ",", "period": ".",
     "slash": "/", "backslash": "\\", "semicolon": ";", "apostrophe": "'", "grave": "`",
     "bracketleft": "[", "bracketright": "]",
+    **system.OS_KEYS,  # the Windows key on a PC is Command on a Mac, and so on
 }
 
 
@@ -105,6 +106,7 @@ class Computer:
     def _grab(self) -> Image.Image:
         with mss.mss() as grabber:
             raw = grabber.grab({"left": self.left, "top": self.top, "width": self.width, "height": self.height})
+        # On a Retina Mac this image has more pixels than the screen has points; the mouse works in points.
         return Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
 
     # ---- dispatch --------------------------------------------------------
@@ -144,7 +146,10 @@ class Computer:
         right, bottom = self._to_screen((max(x0, x1), max(y0, y1)))
         if right - left < 2 or bottom - top < 2:
             raise ValueError("zoom region is empty")
-        crop = self._grab().crop((left - self.left, top - self.top, right - self.left, bottom - self.top))
+        image = self._grab()
+        sx, sy = image.width / self.width, image.height / self.height  # 2 on a Retina display, else 1
+        crop = image.crop((round((left - self.left) * sx), round((top - self.top) * sy),
+                           round((right - self.left) * sx), round((bottom - self.top) * sy)))
         # Scale to fit within the usual screenshot dimensions, keeping the aspect ratio.
         factor = min(self.shot_w / crop.width, self.shot_h / crop.height)
         size = (max(round(crop.width * factor), 1), max(round(crop.height * factor), 1))
@@ -154,6 +159,8 @@ class Computer:
 
     def _click(self, args, button: str = "left", clicks: int = 1):
         modifiers = _combo(args["text"]) if args.get("text") else []
+        if modifiers:
+            inject.mark_synthetic(1.0)
         if args.get("coordinate") is not None:
             pyautogui.moveTo(*self._to_screen(args["coordinate"]), duration=0.15)
         for key in modifiers:
@@ -182,6 +189,8 @@ class Computer:
 
     def _do_left_click_drag(self, args):
         modifiers = _combo(args["text"]) if args.get("text") else []
+        if modifiers:
+            inject.mark_synthetic(1.0)
         pyautogui.moveTo(*self._to_screen(args["start_coordinate"]), duration=0.15)
         for key in modifiers:
             pyautogui.keyDown(key)
@@ -217,18 +226,20 @@ class Computer:
         amount = max(1, int(args.get("scroll_amount", 3)))
         direction = args["scroll_direction"]
         modifiers = _combo(args["text"]) if args.get("text") else []
+        if modifiers:
+            inject.mark_synthetic(1.0)
         for key in modifiers:
             pyautogui.keyDown(key)
         try:
             for _ in range(amount):
                 if direction == "up":
-                    pyautogui.scroll(120)
+                    pyautogui.scroll(system.SCROLL_STEP)
                 elif direction == "down":
-                    pyautogui.scroll(-120)
+                    pyautogui.scroll(-system.SCROLL_STEP)
                 elif direction == "left":
-                    pyautogui.hscroll(-120)
+                    pyautogui.hscroll(-system.SCROLL_STEP)
                 elif direction == "right":
-                    pyautogui.hscroll(120)
+                    pyautogui.hscroll(system.SCROLL_STEP)
                 else:
                     raise ValueError(f"Unknown scroll direction: {direction!r}")
                 time.sleep(0.02)
@@ -247,12 +258,13 @@ class Computer:
         keys = _combo(str(args["text"]))
         repeat = min(max(int(args.get("repeat", 1)), 1), 100)
         for _ in range(repeat):
-            pyautogui.hotkey(*keys)
+            inject.chord(*keys)
         return "OK"
 
     def _do_hold_key(self, args):
         keys = _combo(str(args["text"]))
         duration = min(max(float(args["duration"]), 0), 30)
+        inject.mark_synthetic(duration + 0.3)
         for key in keys:
             pyautogui.keyDown(key)
         try:

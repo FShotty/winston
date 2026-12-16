@@ -1,6 +1,7 @@
 """Speech to text with faster-whisper. Runs fully on this PC."""
 from __future__ import annotations
 
+import sys
 import threading
 
 import numpy as np
@@ -17,6 +18,8 @@ def _expose_nvidia_dlls() -> None:
     import sys
     from pathlib import Path
 
+    if not hasattr(os, "add_dll_directory"):  # Windows only
+        return
     for site in map(Path, sys.path):
         for bin_dir in (site / "nvidia").glob("*/bin"):
             os.add_dll_directory(str(bin_dir))
@@ -33,7 +36,7 @@ class Transcriber:
         cache = str(MODELS_DIR / "whisper")
         self.model = None
         attempts = []
-        if cfg.stt_device in ("auto", "cuda"):
+        if cfg.stt_device == "cuda" or (cfg.stt_device == "auto" and sys.platform != "darwin"):  # no CUDA on a Mac
             _expose_nvidia_dlls()
             attempts.append(("cuda", "float16"))
         if cfg.stt_device in ("auto", "cpu"):

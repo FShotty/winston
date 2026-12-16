@@ -16,7 +16,7 @@ WARN = "#E5B567"
 DANGER = "#E8857A"
 KEY = "#000001"  # painted transparent, for rounded window corners
 
-FONT = "Segoe UI"
+from .system import FONT, MONO_FONT  # noqa: E402,F401
 
 STATE_COLORS = {
     "idle": FAINT, "listening": DANGER, "transcribing": WARN, "thinking": "#B7A6E8",

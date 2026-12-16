@@ -14,7 +14,7 @@ from typing import Callable
 import numpy as np
 
 from . import config as config_module
-from . import inject, wake
+from . import inject, system, wake
 from .config import ROOT
 from .audio import HandsFree, Recorder
 from .brain import Brain
@@ -29,7 +29,7 @@ class App:
         self.cfg = config_module.load()
         self.overlay = Overlay()
         self.overlay.voice_hint = self.cfg.voice_confirm
-        self._window_lock = threading.Lock()
+        self._window_lock = threading.RLock()
         self.jobs: queue.Queue[Callable[[], None]] = queue.Queue()
         self.brain: Brain | None = None
         self.activity: deque = deque(maxlen=40)  # the conversation, as shown in the window
@@ -102,7 +102,7 @@ class App:
         except Exception as exc:
             print(f"[tray] no tray icon: {exc!r}")
         self._idle(f'Ready. Say "Hey {self.name}"' if self.handsfree.active else "Ready")
-        listen_for_show_requests(self)
+        system.listen_for_show_requests(self.open_settings)
         if "--window" in sys.argv:
             self.open_settings()
 
@@ -111,18 +111,24 @@ class App:
     def open_settings(self) -> None:
         """Open the Winston window, or bring it forward if it is open. Safe to call from any thread."""
         with self._window_lock:
-            if self.server is None:
-                from .server import WindowServer
-                self.server = WindowServer(self)
+            self.window_server()
             if self._window is not None and self._window.poll() is None:
                 self.server.focus_requests += 1  # the window watches this number and comes forward
                 return
             try:
                 self._window = subprocess.Popen(
                     [sys.executable, "-m", "winston.window", self.server.url, self.server.token], cwd=ROOT,
-                    creationflags=subprocess.CREATE_NO_WINDOW)
+                    creationflags=system.NO_WINDOW)
             except Exception as exc:
                 print(f"[window] could not open: {exc!r}")
+
+    def window_server(self):
+        """The local server behind the window (and, on a Mac, the menu bar icon). Started on first use."""
+        with self._window_lock:
+            if self.server is None:
+                from .server import WindowServer
+                self.server = WindowServer(self)
+            return self.server
 
     def stop_everything(self) -> None:
         self._escape()
@@ -139,7 +145,7 @@ class App:
     def restart(self, reopen_window: bool = False) -> None:
         """Start a fresh copy (picking up new settings) and exit this one."""
         self._shutdown()
-        release_single_instance()
+        system.release_single_instance()
         subprocess.Popen([sys.executable, "-m", "winston"] + (["--window"] if reopen_window else []), cwd=ROOT)
         os._exit(0)
 
@@ -437,13 +443,7 @@ class App:
 
     @staticmethod
     def _chime() -> None:
-        def beep() -> None:
-            try:
-                import winsound
-                winsound.Beep(880, 70)
-            except Exception:
-                pass
-        threading.Thread(target=beep, daemon=True).start()
+        system.chime()
 
     def _escape(self) -> None:
         if self.brain:
@@ -496,81 +496,20 @@ def selftest() -> int:
     return 1 if failures else 0
 
 
-_mutex = None
-
-
-def claim_single_instance() -> bool:
-    """Two copies would both hear the microphone and both answer. Allow only one."""
-    global _mutex
-    import ctypes
-    _mutex = ctypes.windll.kernel32.CreateMutexW(None, False, "WinstonVoiceAssistant")
-    return ctypes.windll.kernel32.GetLastError() != 183  # ERROR_ALREADY_EXISTS
-
-
-_SHOW_EVENT = "WinstonShowWindow"
-
-
-def ask_running_copy_to_show_window() -> bool:
-    """Starting Winston a second time just brings up the first copy's window."""
-    import ctypes
-    kernel32 = ctypes.windll.kernel32
-    kernel32.OpenEventW.restype = ctypes.c_void_p
-    handle = kernel32.OpenEventW(0x0002, False, _SHOW_EVENT)  # EVENT_MODIFY_STATE
-    if not handle:
-        return False  # a copy from before this feature existed
-    kernel32.SetEvent(ctypes.c_void_p(handle))
-    kernel32.CloseHandle(ctypes.c_void_p(handle))
-    return True
-
-
-def listen_for_show_requests(app) -> None:
-    import ctypes
-    kernel32 = ctypes.windll.kernel32
-    kernel32.CreateEventW.restype = ctypes.c_void_p
-    handle = kernel32.CreateEventW(None, False, False, _SHOW_EVENT)
-    if not handle:
-        return
-
-    def wait() -> None:
-        while kernel32.WaitForSingleObject(ctypes.c_void_p(handle), 0xFFFFFFFF) == 0:
-            app.open_settings()
-
-    threading.Thread(target=wait, daemon=True).start()
-
-
-def release_single_instance() -> None:
-    global _mutex
-    if _mutex:
-        import ctypes
-        ctypes.windll.kernel32.CloseHandle(_mutex)
-        _mutex = None
-
-
 def main() -> None:
     if "--selftest" in sys.argv:
         sys.exit(selftest())
-    try:  # make screenshots and mouse coordinates use real pixels on scaled displays
-        import ctypes
-        ctypes.windll.shcore.SetProcessDpiAwareness(2)
-    except Exception:
-        pass
+    system.use_real_pixels()
     if sys.stdout is None:  # started from the shortcut, with no console: keep a log file instead
         log = open(ROOT / "winston.log", "a", encoding="utf-8", buffering=1)
         sys.stdout = sys.stderr = log
         print(f"\n--- started {time.strftime('%Y-%m-%d %H:%M:%S')} ---")
-    if not claim_single_instance():
-        if ask_running_copy_to_show_window():
+    if not system.claim_single_instance():
+        if system.ask_running_copy_to_show_window():
             print("Winston is already running; asked it to show its window.")
             sys.exit(0)
-        print("Winston is already running. Use its icon by the clock, or quit it first.")
-        try:
-            import ctypes
-            ctypes.windll.user32.MessageBoxW(None, "An older copy of Winston is already running and it has no window.\n\n"
-                                             "Close it first (close its console window, or end python.exe in "
-                                             "Task Manager), then start Winston again.",
-                                             "Winston", 0x40)
-        except Exception:
-            pass
+        system.alert("Winston is already running, and that copy can't be asked to show its window.\n\n"
+                     "Quit it first, then start Winston again.")
         sys.exit(1)
     config_module.load_env()
     config_module.write_default()

@@ -356,9 +356,9 @@ function renderApp() {
       h("div", { class: "card keys" }, S.hotkeys.map(([what, combo]) => h("div", { class: "k" }, h("span", {}, what), keys(combo)))),
       h("div", { class: "faint", style: "margin:8px 4px 0" }, "Change these by editing config.json.")),
     h("div", { class: "group" }, h("span", { class: "eyebrow" }, "Actions"),
-      h("div", { class: "card acts2" }, b("Add to Start menu and desktop", "shortcuts"), b("Open build folder", "open_folder"), b("Open log", "open_log"), b("Open config.json", "open_config"),
+      h("div", { class: "card acts2" }, b(S.shortcut_label || "Add to Start menu and desktop", "shortcuts"), b("Open build folder", "open_folder"), b("Open log", "open_log"), b("Open config.json", "open_config"),
         b("Restart " + S.name, "restart"), b("Quit " + S.name, "quit", "danger"))),
-    h("div", { class: "faint", style: "margin:4px" }, "Winston runs on this PC. Speech is recognised and spoken locally; only your requests and screenshots go to Claude."),
+    h("div", { class: "faint", style: "margin:4px" }, "Winston runs on this " + (S.computer || "PC") + ". Speech is recognised and spoken locally; only your requests and screenshots go to Claude."),
   ];
 }
 

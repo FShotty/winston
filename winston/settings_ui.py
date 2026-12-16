@@ -2,11 +2,9 @@
 from __future__ import annotations
 
 import json
-import os
-import subprocess
-import sys
 from dataclasses import asdict
 
+from . import system
 from .config import CONFIG_PATH, ROOT, Config
 
 MODELS = [
@@ -58,7 +56,7 @@ PAGES = [
             _s("claude_fast", "Fast mode", "bool", "Quicker replies at about twice the price. Opus 5.5 and Fable 5.2 only."),
         ]},
         {"title": "Behaviour", "rows": [
-            _s("confirm_shell", "Ask before PowerShell commands", "bool", "Shows you each command to allow or deny."),
+            _s("confirm_shell", f"Ask before {system.SHELL_NAME} commands", "bool", "Shows you each command to allow or deny."),
             _s("auto_screenshot", "Screenshot after each set of actions", "bool", "Saves a round trip on every step."),
             _s("max_steps", "Step limit per request", "int", "", min=1, max=200),
             _s("workspace", "Build folder", "text", "Where the things it makes for you are saved."),
@@ -122,23 +120,9 @@ def save_overrides(values: dict) -> dict:
 
 
 def make_shortcuts() -> list[str]:
-    """Create Start menu and desktop shortcuts that start Winston without a console window."""
+    """Create launchers that start Winston: Start menu and desktop on Windows, a desktop file on a Mac."""
     from .tray import save_ico
 
     icon = ROOT / "winston.ico"
     save_ico(icon)
-    pythonw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
-    script = (
-        "$w = New-Object -ComObject WScript.Shell; $made = @(); "
-        "foreach ($folder in 'Programs','Desktop') { "
-        "$path = Join-Path ([Environment]::GetFolderPath($folder)) 'Winston.lnk'; "
-        "$s = $w.CreateShortcut($path); $s.TargetPath = $env:W_TARGET; $s.Arguments = '-m winston --window'; "
-        "$s.WorkingDirectory = $env:W_ROOT; $s.IconLocation = $env:W_ICON; "
-        "$s.Description = 'Winston voice assistant'; $s.Save(); $made += $path }; $made"
-    )
-    env = dict(os.environ, W_TARGET=pythonw, W_ROOT=str(ROOT), W_ICON=str(icon))
-    done = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], env=env,
-                          capture_output=True, text=True, timeout=30, creationflags=subprocess.CREATE_NO_WINDOW)
-    if done.returncode != 0:
-        raise RuntimeError(done.stderr.strip() or "PowerShell failed")
-    return [line for line in done.stdout.splitlines() if line.strip()]
+    return system.make_shortcuts(ROOT, icon)

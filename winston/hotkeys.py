@@ -1,10 +1,15 @@
 """Global hotkeys: hold-to-talk on modifier combos, plus tap combos and Esc."""
 from __future__ import annotations
 
+import sys
 import time
 from typing import Callable
 
 from pynput import keyboard
+
+from . import inject
+
+_MAC = sys.platform == "darwin"
 
 _MODIFIERS = {
     "ctrl_l": "ctrl", "ctrl_r": "ctrl", "ctrl": "ctrl",
@@ -14,11 +19,21 @@ _MODIFIERS = {
 }
 
 
+# macOS identifies keys by position, not letter. Needed because holding Option changes what a key types.
+_MAC_KEYS = {0: "a", 1: "s", 2: "d", 3: "f", 4: "h", 5: "g", 6: "z", 7: "x", 8: "c", 9: "v", 11: "b", 12: "q",
+             13: "w", 14: "e", 15: "r", 16: "y", 17: "t", 18: "1", 19: "2", 20: "3", 21: "4", 22: "6", 23: "5",
+             25: "9", 26: "7", 28: "8", 29: "0", 31: "o", 32: "u", 34: "i", 35: "p", 37: "l", 38: "j", 40: "k",
+             45: "n", 46: "m"}
+
+
 def _name(key) -> str:
     if isinstance(key, keyboard.Key):
         return _MODIFIERS.get(key.name, key.name)
     vk = getattr(key, "vk", None)
-    if vk is not None and (48 <= vk <= 57 or 65 <= vk <= 90):
+    if _MAC:
+        if vk in _MAC_KEYS:
+            return _MAC_KEYS[vk]
+    elif vk is not None and (48 <= vk <= 57 or 65 <= vk <= 90):
         return chr(vk).lower()  # stable even while Ctrl is held
     return (getattr(key, "char", None) or "").lower()
 
@@ -59,6 +74,8 @@ class Hotkeys:
         return bool(self.held)
 
     def _press(self, key) -> None:
+        if _MAC and time.monotonic() < inject.synthetic_until:
+            return  # a key this app (or Claude) is pressing, not the user: macOS can't flag those for us
         name = _name(key)
         if not name or name in self.held:
             return  # unknown key or auto-repeat

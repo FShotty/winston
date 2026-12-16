@@ -11,6 +11,7 @@ from typing import Callable
 import anthropic
 import pyautogui
 
+from . import system
 from . import tools as tools_module
 from . import usage
 from .computer import Computer
@@ -65,6 +66,23 @@ it; tell the user what you saw.
 """
 
 
+_MAC_NOTES = """
+About this Mac:
+- Shortcuts use the Command key, written cmd: cmd+c, cmd+v, cmd+t, cmd+w, cmd+space for Spotlight. Option is alt.
+- `open` takes app names as they appear in the Applications folder, such as Safari, Notes or Calendar.
+- The menu bar at the top of the screen belongs to whichever app is in front.
+"""
+
+
+def _system_prompt(name: str) -> str:
+    text = SYSTEM
+    if not system.WINDOWS:
+        text = text.replace("Windows PC", system.OS_NAME).replace("`run_powershell`", "`run_shell`")
+    if system.MAC:
+        text += _MAC_NOTES
+    return text.replace("Winston", name)
+
+
 class Brain:
     def __init__(self, cfg: Config, confirm: Callable[[str, str], bool],
                  on_status: Callable[[str], None]):
@@ -83,7 +101,7 @@ class Brain:
             *tools_module.DEFINITIONS,
             {"type": "web_search_20260318", "name": "web_search", "max_uses": 5},
         ]
-        self._system = SYSTEM.replace("Winston", cfg.wake_word.strip().capitalize() or "Winston") + f"\nThe workspace folder is {self.tools.workspace}."
+        self._system = _system_prompt(cfg.wake_word.strip().capitalize() or "Winston") + f"\nThe workspace folder is {self.tools.workspace}."
 
     # ---- public ----------------------------------------------------------
 

@@ -13,7 +13,7 @@ CONFIG_PATH = ROOT / "config.json"
 @dataclass
 class Config:
     # Hotkeys. Hold-keys are modifier-only so they never type anything.
-    hotkey_dictate: str = "ctrl+win"        # hold: speak, release: text is typed into the focused app
+    hotkey_dictate: str = "ctrl+win"        # hold: speak, release: text is typed into the focused app. On a Mac, win is Cmd and alt is Option
     hotkey_assistant: str = "ctrl+alt"      # hold: speak to the assistant
     hotkey_read_selection: str = "ctrl+alt+r"  # read the selected text aloud
     hotkey_listen: str = "ctrl+alt+h"       # turn the always-listening microphone on or off
@@ -50,14 +50,14 @@ class Config:
     claude_effort: str = "low"              # low / medium / high: lower is faster and cheaper
     claude_fast: bool = False               # fast mode: quicker replies at about twice the price
     workspace: str = "~/WinstonProjects"   # where Claude builds things
-    confirm_shell: bool = True              # ask before every PowerShell command
+    confirm_shell: bool = True              # ask before every PowerShell (on a Mac: shell) command
     screenshot_max_edge: int = 1366         # screenshots are scaled to this width before sending
     screenshot_format: str = "jpeg"         # jpeg uploads much faster; png is sharper
     auto_screenshot: bool = True            # send Claude a fresh screenshot after its actions, saving a round trip
     max_steps: int = 40                     # tool rounds allowed for one spoken request
     conversation_idle_minutes: int = 15     # after this long without talking, start a fresh conversation
 
-    input_device: int | None = None        # None = Windows default microphone
+    input_device: int | None = None        # None = the system's default microphone
     output_device: int | None = None
 
 

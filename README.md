@@ -2,9 +2,9 @@
 
 # Winston
 
-A hands-off voice assistant for Windows, powered by Claude. Say "Hey Winston, open my Google
+A hands-off voice assistant for Windows and Mac, powered by Claude. Say "Hey Winston, open my Google
 Calendar" and it answers out loud, opens apps and websites, drives the mouse and keyboard, and
-builds things for you. Speech recognition and speech output run entirely on your PC.
+builds things for you. Speech recognition and speech output run entirely on your computer.
 
 ![The Winston window: status, today's usage and the conversation so far](docs/home.png)
 
@@ -20,8 +20,9 @@ The figures and conversation in the screenshots are sample data.
 | Read selected text aloud | Built |
 | "Hey Winston" wake word | Built; tested with synthesized speech, not a real microphone |
 | Claude conversation and computer control | Built; tested offline against a simulated API, not yet against the real one |
+| Mac version | Written on Windows; not yet tried on a real Mac |
 
-## Setup
+## Setup on Windows
 
 ```powershell
 py -3.12 -m venv .venv
@@ -38,9 +39,51 @@ API usage is billed to your Claude Console account, separately from a claude.ai 
 
 The first run downloads the speech models (about 800 MB) into `models/`.
 
+## Setup on a Mac
+
+You need Python 3.10 to 3.13 with tkinter. The installer from
+[python.org](https://www.python.org/downloads/) includes it; with Homebrew use
+`brew install python@3.12 python-tk@3.12`. Then, in Terminal, from this folder:
+
+```bash
+./setup.sh
+```
+
+Open `.env` and paste your Claude API key, as above. Then:
+
+```bash
+./run.sh
+```
+
+macOS will not let a program listen, watch the screen or press keys until you allow it. The
+permission goes to the app you start Winston from, which is Terminal. The first time, macOS
+asks for some of these; add the rest by hand in System Settings, Privacy & Security:
+
+| Permission | What needs it |
+|---|---|
+| Microphone | Hearing you |
+| Accessibility | Moving the mouse, typing, and the hotkeys |
+| Input Monitoring | The hotkeys and Esc |
+| Screen Recording | Letting Claude see the screen (without it, screenshots show only the wallpaper) |
+
+Quit and reopen Terminal after changing them, then run `./run.sh` again.
+
+What is different on a Mac:
+
+- Winston's icon sits in the menu bar at the top of the screen, not by the clock.
+- In the hotkeys, `Alt` is Option and `Win` is Cmd: hold `Ctrl+Option` to talk, `Ctrl+Cmd` to dictate,
+  `Ctrl+Option+S` for the window.
+- Claude runs zsh commands, not PowerShell, and each one still asks you first.
+- Speech recognition runs on the processor (NVIDIA acceleration is Windows only), so expect
+  about a second per sentence on Apple silicon.
+- "Add to desktop" in the App page puts a `Winston.command` file on your desktop; double-click
+  it to start Winston in a Terminal window. To start it when you log in, add that file under
+  System Settings, General, Login Items.
+- The status pill has square corners.
+
 ## The app
 
-Winston lives as a bow tie icon by the clock. Click it (or press `Ctrl+Alt+S`) for the Winston window:
+Winston lives as a bow tie icon by the clock (in the menu bar on a Mac). Click it (or press `Ctrl+Alt+S`) for the Winston window:
 
 - **Home**: what Winston is doing right now, the conversation so far, and buttons for the
   microphone, a new conversation and stop.
@@ -52,9 +95,9 @@ Winston lives as a bow tie icon by the clock. Click it (or press `Ctrl+Alt+S`) f
 - **App**: keyboard shortcuts, add Winston to the Start menu and desktop (it then starts with
   no console window), open the log, restart, quit.
 
-The window is a web page shown in a native window (Edge WebView2, which ships with Windows 11).
+The window is a web page shown in a native window (Edge WebView2, which ships with Windows 11; WebKit on a Mac).
 It is served by Winston itself on `127.0.0.1` only, and every request needs a random token that
-only the window is given, so nothing else on the PC or the network can read or change it.
+only the window is given, so nothing else on the computer or the network can read or change it.
 
 Right-click the icon to mute the microphone or quit.
 
@@ -118,7 +161,7 @@ default and what it does is listed in `winston/config.py`.
 - See the primary display and use the mouse and keyboard.
 - Open websites, files and programs directly.
 - Read and write files. Projects it builds go in `~/WinstonProjects`.
-- Run PowerShell commands.
+- Run PowerShell commands (zsh commands on a Mac).
 - Search the web.
 
 ## Safety
@@ -146,8 +189,12 @@ Claude is acting on your real PC with your real accounts, so:
 .\run.bat --selftest
 ```
 
+On a Mac: `.venv/bin/python tests/test_offline.py` and `./run.sh --selftest`.
+
 The first needs no API key, microphone or speakers. The second synthesizes a sentence and
-transcribes it back.
+transcribes it back. `tests/smoke_interface.py` opens the status pill, the window and the menu
+bar icon for a few seconds each. GitHub runs the first and third on a Mac and on Windows for
+every push.
 
 ## How it works
 
@@ -157,7 +204,8 @@ transcribes it back.
 - `winston/tts.py`: text to speech with [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) via kokoro-onnx
 - `winston/brain.py`: the Claude agent loop (Messages API, streaming, tool use)
 - `winston/computer.py`: executes Claude's screen actions (`computer_toolset_20260801`)
-- `winston/tools.py`: open, PowerShell, file tools and the confirmation gate
+- `winston/tools.py`: open, shell commands, file tools and the confirmation gate
+- `winston/system.py`: everything that differs between Windows and macOS
 - `winston/hotkeys.py`, `inject.py`, `overlay.py`, `app.py`: hotkeys, typing, status pill, glue
 
 Inspired by Freefall, Parrot, Valen open-skydive and Wispr Flow.

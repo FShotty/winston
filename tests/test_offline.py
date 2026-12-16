@@ -1,4 +1,5 @@
-"""Checks that need no API key, microphone or speakers. Run: .venv\\Scripts\\python.exe tests\\test_offline.py
+"""Checks that need no API key, microphone or speakers.
+Run: .venv\\Scripts\\python.exe tests\\test_offline.py   (on a Mac: .venv/bin/python tests/test_offline.py)
 
 The agent loop is exercised against a scripted stand-in for the Claude API, so this proves the
 loop's bookkeeping (results, ordering, cancel, rollback), not that the real API accepts the requests.
@@ -25,7 +26,7 @@ from winston.config import Config  # noqa: E402
 from winston.tools import Tools  # noqa: E402
 
 # Never let test traffic land in the real usage log or settings file.
-from winston import settings_ui, usage  # noqa: E402
+from winston import settings_ui, system, usage  # noqa: E402
 
 _scratch = Path(tempfile.mkdtemp())
 usage.LOG_PATH = _scratch / "usage.jsonl"
@@ -65,8 +66,12 @@ zoomed = pc.run("zoom", {"region": [0, 0, 400, 300]})
 zimg = Image.open(io.BytesIO(base64.standard_b64decode(zoomed[0]["source"]["data"])))
 check("zoom fits within screenshot size", zimg.width <= pc.shot_w and zimg.height <= pc.shot_h, f"{zimg.size}")
 check("cursor position is reported as text", pc.run("cursor_position", {}).startswith("X="))
-check("key names map to Windows keys", _combo("ctrl+Return") == ["ctrl", "enter"] and _combo("super+d") == ["win", "d"]
-      and _combo("alt+Tab") == ["alt", "tab"] and _combo("Page_Down") == ["pagedown"])
+if system.MAC:
+    check("key names map to Mac keys", _combo("ctrl+Return") == ["ctrl", "enter"] and _combo("super+d") == ["command", "d"]
+          and _combo("cmd+c") == ["command", "c"] and _combo("alt+Tab") == ["option", "tab"] and _combo("Page_Down") == ["pagedown"])
+else:
+    check("key names map to Windows keys", _combo("ctrl+Return") == ["ctrl", "enter"] and _combo("super+d") == ["win", "d"]
+          and _combo("alt+Tab") == ["alt", "tab"] and _combo("Page_Down") == ["pagedown"])
 try:
     pc.run("teleport", {})
     check("unknown member raises", False)
@@ -95,11 +100,20 @@ with tempfile.TemporaryDirectory() as tmp:
     check("a denied write outside the workspace writes nothing", not outside.exists() and len(asked) == 1, out)
     out = tools.run("write_file", {"path": "../escape.txt", "content": "x"})
     check("'..' cannot escape the workspace unasked", not (Path(tmp) / "escape.txt").exists() and len(asked) == 2)
-    out = tools.run("run_powershell", {"command": "Write-Output hello", "reason": "test"})
+    say_hello = "Write-Output hello" if system.WINDOWS else "echo hello"
+    out = tools.run(system.SHELL_TOOL, {"command": say_hello, "reason": "test"})
     check("a denied command does not run", "declined" in out and len(asked) == 3, out)
     answer["value"] = True
-    out = tools.run("run_powershell", {"command": "Write-Output hello", "reason": "test"})
+    out = tools.run(system.SHELL_TOOL, {"command": say_hello, "reason": "test"})
     check("an approved command runs", "Exit code 0" in out and "hello" in out, out)
+    from winston import tools as _tools_module
+    names = [d["name"] for d in _tools_module.DEFINITIONS]
+    check("the command tool is named for this computer's shell",
+          names.count(system.SHELL_TOOL) == 1 and ("run_powershell" in names) == system.WINDOWS, str(names))
+    prompt = brain_module._system_prompt("Winston")
+    check("Claude is told which computer and shell it is on",
+          f"`{system.SHELL_TOOL}`" in prompt and system.OS_NAME in prompt
+          and ("Windows" in prompt) == system.WINDOWS and ("Command key" in prompt) == system.MAC)
 
 # ---- agent loop against a scripted API -----------------------------------------
 
@@ -502,5 +516,47 @@ for said in ("open your settings", "Show me the Winston app.", "pull up my usage
 for said in ("open Windows settings", "open my Google Calendar", "open the settings app", "show me the weather",
              "what is your usage policy", "open YouTube and show me your favourite video about usage of app windows today ok"):
     check(f"'{said[:40]}' goes to Claude", not wake.wants_window(said))
+
+# ---- Windows and Mac differences ------------------------------------------------------
+print("this computer")
+check("hotkeys are labelled the way this keyboard labels them",
+      system.key_label("ctrl+alt+s") == ("ctrl+option+s" if system.MAC else "ctrl+alt+s")
+      and system.key_label("ctrl+win") == ("ctrl+cmd" if system.MAC else "ctrl+win"))
+check("paste and copy use this computer's shortcut", system.PASTE[0] == ("command" if system.MAC else "ctrl")
+      and system.COPY == (system.PASTE[0], "c"))
+from winston import hotkeys as hotkeys_module, inject as inject_module  # noqa: E402
+
+pressed: list[str] = []
+hk = hotkeys_module.Hotkeys(hold={}, tap={"ctrl+alt+s": lambda: pressed.append("settings")}, on_escape=lambda: pressed.append("esc"))
+K = hotkeys_module.keyboard
+letter_s = K.KeyCode.from_vk(1 if system.MAC else 83, char="ß" if system.MAC else None)  # Option+S types ß on a Mac
+for key in (K.Key.ctrl_l, K.Key.alt_l, letter_s):
+    hk._press(key)
+for key in (letter_s, K.Key.alt_l, K.Key.ctrl_l):
+    hk._release(key)
+check("a tap hotkey fires from real key presses", pressed == ["settings"], str(pressed))
+if system.MAC:
+    inject_module.mark_synthetic(0.5)
+    hk._press(K.Key.esc)
+    check("keys Winston presses itself don't trigger Esc", pressed == ["settings"], str(pressed))
+    inject_module.synthetic_until = 0.0
+hk._press(K.Key.esc)
+check("Esc from the user stops everything", pressed == ["settings", "esc"], str(pressed))
+
+if not system.WINDOWS:  # on Windows the copy of Winston in use would hold the lock, so this runs on Mac only
+    import threading as _threading  # noqa: E402
+
+    system._LOCK_FILE, system._SOCKET_FILE = _scratch / "w.lock", _scratch / "w.sock"
+    check("the first copy starts", system.claim_single_instance())
+    held = system._lock
+    check("a second copy is turned away", not system.claim_single_instance() and system._lock is held)
+    shown = _threading.Event()
+    check("with no window listener yet, a second launch can't raise the window", not system.ask_running_copy_to_show_window())
+    system.listen_for_show_requests(shown.set)
+    check("a second launch asks the first to show its window", system.ask_running_copy_to_show_window() and shown.wait(3))
+    check("only this user can ask", (system._SOCKET_FILE.stat().st_mode & 0o077) == 0)
+    system.release_single_instance()
+    check("after quitting, a new copy can start", system.claim_single_instance())
+    system.release_single_instance()
 
 print(f"\n{passed} checks passed")

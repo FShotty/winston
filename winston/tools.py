@@ -6,6 +6,8 @@ import subprocess
 from pathlib import Path
 from typing import Callable
 
+from . import system
+
 _MAX_OUTPUT = 8000
 
 
@@ -17,15 +19,24 @@ def _tool(name: str, description: str, properties: dict, required: list[str]) ->
     }
 
 
+if system.WINDOWS:
+    _OPEN_HELP = ("Open a website, file, folder or program with its default handler, the same as the Windows Run box. "
+                  "Use this instead of clicking through the Start menu or typing into an address bar: it is faster and "
+                  "more reliable. Examples: 'https://www.youtube.com/results?search_query=lofi', 'notepad', 'chrome', "
+                  "'C:\\\\Users\\\\me\\\\Documents\\\\notes.txt'.")
+    _SHELL_HELP = "Run a PowerShell command on the user's PC and return its output."
+else:
+    _OPEN_HELP = ("Open a website, file, folder or app with its default handler, the same as the `open` command. "
+                  "Use this instead of clicking through the Dock or Launchpad or typing into an address bar: it is "
+                  "faster and more reliable. Examples: 'https://www.youtube.com/results?search_query=lofi', 'Safari', "
+                  "'Notes', '~/Documents/notes.txt'.")
+    _SHELL_HELP = "Run a shell command (zsh) on the user's computer and return its output."
+
 DEFINITIONS = [
-    _tool("open",
-          "Open a website, file, folder or program with its default handler, the same as the Windows Run box. "
-          "Use this instead of clicking through the Start menu or typing into an address bar: it is faster and "
-          "more reliable. Examples: 'https://www.youtube.com/results?search_query=lofi', 'notepad', 'chrome', "
-          "'C:\\\\Users\\\\me\\\\Documents\\\\notes.txt'.",
+    _tool("open", _OPEN_HELP,
           {"target": {"type": "string", "description": "URL, path, or program name."}}, ["target"]),
-    _tool("run_powershell",
-          "Run a PowerShell command on the user's PC and return its output. The user is shown the command and "
+    _tool(system.SHELL_TOOL,
+          _SHELL_HELP + " The user is shown the command and "
           "must approve it first, so use it when a command is clearly the best way (installing, building, "
           "running code, file operations in bulk), not for things `open` or the file tools can do.",
           {"command": {"type": "string"},
@@ -59,7 +70,7 @@ class Tools:
     def describe(self, name: str, args: dict) -> str:
         if name == "open":
             return f"Opening {str(args.get('target', ''))[:60]}"
-        if name == "run_powershell":
+        if name == system.SHELL_TOOL:
             return "Running a command"
         if name == "write_file":
             return f"Writing {Path(str(args.get('path', ''))).name}"
@@ -82,17 +93,17 @@ class Tools:
             return False
 
     def _open(self, target: str) -> str:
-        os.startfile(os.path.expandvars(target))  # noqa: S606 - this is the tool's purpose
+        system.open_target(target)
         return f"Opened {target}. Take a screenshot if you need to see the result."
 
-    def _run_powershell(self, command: str, reason: str) -> str:
+    def _run_shell(self, command: str, reason: str) -> str:
         if self.confirm_shell and not self.confirm(f"Run this command? {reason}", command):
             return "The user declined to run this command."
         try:
             done = subprocess.run(
-                ["powershell", "-NoProfile", "-NonInteractive", "-Command", command],
+                system.shell_command(command),
                 capture_output=True, text=True, timeout=180, cwd=self.workspace,
-                creationflags=subprocess.CREATE_NO_WINDOW,
+                creationflags=system.NO_WINDOW,
             )
         except subprocess.TimeoutExpired:
             return "The command was stopped after 180 seconds without finishing."
@@ -100,6 +111,8 @@ class Tools:
         if len(output) > _MAX_OUTPUT:
             output = output[:_MAX_OUTPUT // 2] + "\n...[output trimmed]...\n" + output[-_MAX_OUTPUT // 2:]
         return f"Exit code {done.returncode}\n{output or '(no output)'}"
+
+    _run_powershell = _run_shell  # the tool's name on Windows
 
     def _read_file(self, path: str) -> str:
         target = self._resolve(path)

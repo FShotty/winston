@@ -6,6 +6,7 @@ import tkinter as tk
 
 import customtkinter as ctk
 
+from . import system
 from . import theme as t
 
 ctk.set_appearance_mode("dark")
@@ -35,15 +36,29 @@ class Overlay:
     def __init__(self):
         self._updates: queue.Queue[tuple[str, str]] = queue.Queue()
         self.root = tk.Tk()
-        self.root.overrideredirect(True)
+        corner = t.KEY
+        if system.WINDOWS:
+            self.root.overrideredirect(True)
+            self.root.configure(bg=t.KEY)
+            try:
+                self.root.attributes("-transparentcolor", t.KEY)  # rounded corners
+            except tk.TclError:
+                pass
+        else:
+            corner = t.CARD  # no see-through colour here, so the pill's corners are filled in
+            self.root.configure(bg=t.CARD)
+            try:  # macOS: a floating panel with no title bar that never takes the keyboard from your app
+                if not system.MAC:
+                    raise tk.TclError("not a Mac")
+                self.root.tk.call("::tk::unsupported::MacWindowStyle", "style", self.root._w, "help", "noActivates")
+            except tk.TclError:
+                self.root.overrideredirect(True)
         self.root.attributes("-topmost", True)
-        self.root.attributes("-alpha", 0.96)
-        self.root.configure(bg=t.KEY)
         try:
-            self.root.attributes("-transparentcolor", t.KEY)  # rounded corners
+            self.root.attributes("-alpha", 0.96)
         except tk.TclError:
             pass
-        pill = ctk.CTkFrame(self.root, fg_color=t.CARD, bg_color=t.KEY, corner_radius=22,
+        pill = ctk.CTkFrame(self.root, fg_color=t.CARD, bg_color=corner, corner_radius=22 if system.WINDOWS else 0,
                             border_width=1, border_color=t.BORDER)
         pill.pack()
         self.dot = ctk.CTkLabel(pill, text="●", text_color=t.STATE_COLORS["idle"], width=16,
@@ -93,7 +108,7 @@ class Overlay:
             lines = min(8, detail.count("\n") + 1 + len(detail) // 64)
             box = ctk.CTkTextbox(body, width=540, height=24 + 20 * lines, wrap="word", fg_color=t.CARD,
                                  text_color=t.TEXT, border_width=1, border_color=t.BORDER, corner_radius=12,
-                                 font=ctk.CTkFont(family="Consolas", size=13))
+                                 font=ctk.CTkFont(family=t.MONO_FONT, size=13))
             box.insert("1.0", detail)
             box.configure(state="disabled")
             box.pack(pady=(14, 0))
@@ -150,6 +165,8 @@ class Overlay:
         self.dot.configure(text_color=t.STATE_COLORS.get(state, t.STATE_COLORS["idle"]))
         self.label.configure(text=text or state.capitalize())
         self.root.deiconify()
+        if not system.WINDOWS:
+            self.root.lift()
         self.root.update_idletasks()
         width, height = self.root.winfo_reqwidth(), self.root.winfo_reqheight()
         x = (self.root.winfo_screenwidth() - width) // 2
