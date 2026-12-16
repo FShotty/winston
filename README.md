@@ -20,7 +20,7 @@ The figures and conversation in the screenshots are sample data.
 | Read selected text aloud | Built |
 | "Hey Winston" wake word | Built; tested with synthesized speech, not a real microphone |
 | Claude conversation and computer control | Built; tested offline against a simulated API, not yet against the real one |
-| Mac version | Written on Windows; not yet tried on a real Mac |
+| Mac version | The offline checks and an interface smoke test (status pill, window, menu bar icon) pass on GitHub's macOS test machines. Nobody has used it on a real Mac yet, so the microphone, voice, hotkeys and screen control there are unproven |
 
 ## Setup on Windows
 
