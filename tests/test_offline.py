@@ -58,7 +58,10 @@ check("screenshot is a JPEG image block", shot[0]["type"] == "image" and shot[0]
 png = Computer(1600, "png").run("screenshot", {})
 check("PNG is still available", png[0]["source"]["media_type"] == "image/png")
 # Compared on a fixed photo-like picture: which is smaller for the real screen depends on what is on it.
-_noise = Image.frombytes("RGB", (640, 360), bytes((i * 37 + (i // 640) * 91 + (i * i) % 251) % 256 for i in range(640 * 360 * 3)))
+import numpy as _np  # noqa: E402
+
+_grain = _np.random.default_rng(7).integers(0, 40, (360, 640, 3))  # a soft gradient with film grain, like a photo
+_noise = Image.fromarray((_np.linspace(40, 200, 640)[None, :, None] + _grain).astype("uint8"), "RGB")
 check("JPEG is the smaller upload for detailed pictures",
       len(computer_module._image_block(_noise, "jpeg")[0]["source"]["data"])
       < len(computer_module._image_block(_noise, "png")[0]["source"]["data"]))
