@@ -29,6 +29,7 @@ class Overlay:
                               wraplength=640, justify="left")
         self.label.pack(side="left", padx=(8, 0))
         self._hide_job = None
+        self._finish_dialog = None
         self.root.withdraw()
         self.root.after(50, self._drain)
 
@@ -45,9 +46,13 @@ class Overlay:
         except queue.Empty:
             return False
 
+    def answer(self, value: bool) -> None:
+        """Answer the open Allow/Deny dialog from another thread (used for spoken yes/no)."""
+        self.root.after(0, lambda: self._finish_dialog and self._finish_dialog(value))
+
     def _dialog(self, title: str, detail: str, answer: queue.Queue, timeout: float) -> None:
         win = tk.Toplevel(self.root)
-        win.title("Opendive needs your OK")
+        win.title("Winston needs your OK")
         win.attributes("-topmost", True)
         win.configure(bg="#111827", padx=18, pady=14)
         win.resizable(False, False)
@@ -64,9 +69,11 @@ class Overlay:
         def finish(value: bool) -> None:
             if not done["answered"]:
                 done["answered"] = True
+                self._finish_dialog = None
                 answer.put(value)
                 win.destroy()
 
+        self._finish_dialog = finish
         buttons = tk.Frame(win, bg="#111827")
         buttons.pack(anchor="e", pady=(14, 0))
         tk.Button(buttons, text="Deny", width=10, command=lambda: finish(False)).pack(side="left", padx=(0, 8))

@@ -19,7 +19,7 @@ from .tools import Tools
 NOT_EXECUTED = "Not executed: an earlier computer action in this turn failed."
 CANCELLED = "Not executed: the user pressed stop."
 
-SYSTEM = """You are Opendive, a voice assistant running on the user's own Windows PC. The user speaks to you; \
+SYSTEM = """You are Winston, a voice assistant running on the user's own Windows PC. The user speaks to you; \
 their words reach you through speech recognition, and your replies are read aloud by a text-to-speech voice.
 
 How to talk:
@@ -68,7 +68,7 @@ class Brain:
             *tools_module.DEFINITIONS,
             {"type": "web_search_20260318", "name": "web_search", "max_uses": 5},
         ]
-        self._system = SYSTEM + f"\nThe workspace folder is {self.tools.workspace}."
+        self._system = SYSTEM.replace("Winston", cfg.wake_word.strip().capitalize() or "Winston") + f"\nThe workspace folder is {self.tools.workspace}."
 
     # ---- public ----------------------------------------------------------
 

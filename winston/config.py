@@ -16,7 +16,7 @@ class Config:
     hotkey_dictate: str = "ctrl+win"        # hold: speak, release: text is typed into the focused app
     hotkey_assistant: str = "ctrl+alt"      # hold: speak to the assistant
     hotkey_read_selection: str = "ctrl+alt+r"  # read the selected text aloud
-    hotkey_handsfree: str = "ctrl+alt+h"    # toggle open-mic conversation mode
+    hotkey_listen: str = "ctrl+alt+h"       # turn the always-listening microphone on or off
     hotkey_new_chat: str = "ctrl+alt+n"      # forget the conversation and start over
     # Esc always stops speech, cancels a recording, and stops Claude mid-task.
 
@@ -30,10 +30,14 @@ class Config:
     tts_speed: float = 1.1
     speak_replies: bool = True
 
-    # Hands-free mode
-    handsfree_target: str = "assistant"     # assistant / dictate
-    handsfree_silence_ms: int = 800         # pause that ends an utterance
-    handsfree_send_enter: bool = False      # dictate target: press Enter after each utterance
+    # Wake word: say "Hey <name>, ..." with no key press. Audio is transcribed on this PC;
+    # only what you say after the name is sent to Claude.
+    wake_word: str = "Winston"              # also the assistant's name
+    listen_on_start: bool = True            # start with the microphone listening for the wake word
+    silence_ms: int = 800                   # pause that ends an utterance
+    followup_seconds: int = 8               # after a reply, you can answer without saying the name again
+    voice_confirm: bool = True              # answer Allow/Deny questions by saying "yes" or "no"
+    barge_in: bool = False                  # keep listening while speaking (use with headphones only)
 
     # Dictation
     dictate_trailing_space: bool = True
@@ -41,7 +45,7 @@ class Config:
     # Claude
     claude_model: str = "claude-opus-5-5"
     claude_effort: str = "medium"           # low / medium / high: lower is faster and cheaper
-    workspace: str = "~/OpendiveProjects"   # where Claude builds things
+    workspace: str = "~/WinstonProjects"   # where Claude builds things
     confirm_shell: bool = True              # ask before every PowerShell command
     screenshot_max_edge: int = 1600         # screenshots are scaled to this width before sending
     max_steps: int = 40                     # tool rounds allowed for one spoken request

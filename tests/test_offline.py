@@ -18,11 +18,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import anthropic  # noqa: E402
 from PIL import Image  # noqa: E402
 
-from opendive import brain as brain_module  # noqa: E402
-from opendive import computer as computer_module  # noqa: E402
-from opendive.computer import Computer, _combo, fit_size  # noqa: E402
-from opendive.config import Config  # noqa: E402
-from opendive.tools import Tools  # noqa: E402
+from winston import brain as brain_module  # noqa: E402
+from winston import computer as computer_module  # noqa: E402
+from winston.computer import Computer, _combo, fit_size  # noqa: E402
+from winston.config import Config  # noqa: E402
+from winston.tools import Tools  # noqa: E402
 
 passed = 0
 
@@ -236,5 +236,40 @@ with tempfile.TemporaryDirectory() as tmp:
     b5.client.beta.messages.stream = lambda **kw: FakeStream("", [tool_use("s", "screenshot", {}, "computer")], "tool_use")
     b5.respond("loop forever", spoken.append)
     check("the step limit stops a runaway task", len(b5.computer.ran) == 3 and "step limit" in spoken[-1])
+
+# ---- wake word ------------------------------------------------------------------
+print("wake word")
+from winston import wake  # noqa: E402
+from winston.app import App  # noqa: E402
+
+ex = lambda t: wake.extract_command(t, "Winston")  # noqa: E731
+check("'Hey Winston, ...' gives the command", ex("Hey Winston, open my Google Calendar.") == "open my Google Calendar")
+check("the name alone works", ex("Winston what's the weather") == "what's the weather")
+check("lead-in words are allowed", ex("Okay, hey Winston. Play some music") == "Play some music")
+check("just the name means 'I'm listening'", ex("Hey Winston?") == "")
+check("misheard spellings still wake", ex("Hey Winstin, hello") == "hello" and ex("Hey Wynston, hello") == "hello")
+check("the name mid-sentence does not wake", ex("I told Winston about it") is None)
+check("ordinary speech does not wake", ex("Hey, when is dinner?") is None and ex("") is None)
+check("similar words do not wake", ex("Hey Houston, we have a problem") is None and ex("Hey Wilson, catch") is None)
+check("stop phrases are recognised", wake.is_stop("Stop.") and wake.is_stop("never mind") and not wake.is_stop("stop the video"))
+check("yes/no must be the whole utterance", wake.yes_or_no("Yes.") == "yes" and wake.yes_or_no("No!") == "no"
+      and wake.yes_or_no("yes delete everything and also") is None and wake.yes_or_no("I said no way to that") is None)
+
+
+def route(text, in_followup=False, confirming=False, voice_confirm=True):
+    stand_in = NS(cfg=Config(voice_confirm=voice_confirm), _confirming=confirming)
+    return App._route(stand_in, text, in_followup)
+
+
+check("a wake utterance is sent to Claude", route("Hey Winston, open my calendar") == ("ask", "open my calendar"))
+check("speech without the name is ignored", route("open my calendar") == ("ignore", ""))
+check("in the follow-up window no name is needed", route("and tomorrow?", in_followup=True) == ("ask", "and tomorrow?"))
+check("'Winston, stop' stops", route("Winston, stop.") == ("stop", ""))
+check("the bare name asks for the request", route("Hey Winston.") == ("attention", ""))
+check("during a confirmation, 'yes' answers it", route("Yes.", confirming=True) == ("yes", ""))
+check("during a confirmation, 'Winston, no' answers it", route("Winston, no.", confirming=True) == ("no", ""))
+check("during a confirmation, other speech does nothing", route("Hey Winston, open my calendar", confirming=True) == ("ignore", "")
+      and route("yes I love this song", confirming=True) == ("ignore", ""))
+check("spoken approval can be switched off", route("yes", confirming=True, voice_confirm=False) == ("ignore", ""))
 
 print(f"\n{passed} checks passed")

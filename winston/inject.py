@@ -32,7 +32,7 @@ def selected_text() -> str:
         saved = pyperclip.paste()
     except Exception:
         saved = ""
-    marker = "⁣opendive⁣"
+    marker = "⁣winston⁣"
     pyperclip.copy(marker)
     pyautogui.hotkey("ctrl", "c")
     text = marker

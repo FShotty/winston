@@ -1,6 +1,8 @@
 """Speech to text with faster-whisper. Runs fully on this PC."""
 from __future__ import annotations
 
+import threading
+
 import numpy as np
 
 from .config import MODELS_DIR, Config
@@ -14,6 +16,8 @@ class Transcriber:
         from faster_whisper import WhisperModel
 
         self.language = cfg.stt_language or None
+        self.hotwords = cfg.wake_word or None  # nudges recognition towards spelling the name right
+        self._lock = threading.Lock()          # the hotkey worker and the wake-word listener share the model
         cache = str(MODELS_DIR / "whisper")
         self.model = None
         attempts = []
@@ -38,9 +42,10 @@ class Transcriber:
         """audio: float32 mono 16 kHz. Returns the text, or '' if nothing was said."""
         if len(audio) < 16000 * 0.25:
             return ""
-        segments, _ = self.model.transcribe(
-            audio, language=self.language, beam_size=1, vad_filter=True,
-            condition_on_previous_text=False,
-        )
-        text = " ".join(s.text.strip() for s in segments if s.no_speech_prob < 0.8).strip()
+        with self._lock:
+            segments, _ = self.model.transcribe(
+                audio, language=self.language, beam_size=1, vad_filter=True,
+                condition_on_previous_text=False, hotwords=self.hotwords,
+            )
+            text = " ".join(s.text.strip() for s in segments if s.no_speech_prob < 0.8).strip()
         return "" if text.lower() in _HALLUCINATIONS else text

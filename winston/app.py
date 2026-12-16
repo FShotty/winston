@@ -1,4 +1,4 @@
-"""Opendive Claude: voice in, Claude in the middle, voice out."""
+"""Winston: voice in, Claude in the middle, voice out."""
 from __future__ import annotations
 
 import queue
@@ -10,7 +10,7 @@ from typing import Callable
 import numpy as np
 
 from . import config as config_module
-from . import inject
+from . import inject, wake
 from .audio import HandsFree, Recorder
 from .brain import Brain
 from .hotkeys import Hotkeys
@@ -30,10 +30,13 @@ class App:
         self.stt: Transcriber | None = None
         self.tts: Speaker | None = None
         self.recorder = Recorder(self.cfg.input_device)
+        self.name = self.cfg.wake_word.strip().capitalize() or "Winston"
+        self._speech_started = 0.0   # when the utterance being captured began
+        self._followup_until = 0.0   # until then, replies need no wake word
+        self._confirming = False     # an Allow/Deny dialog is open
         self.handsfree = HandsFree(
-            self._on_handsfree_utterance,
-            on_speech_start=lambda: self.overlay.set("listening", "Listening..."),
-            silence_ms=self.cfg.handsfree_silence_ms, device=self.cfg.input_device,
+            self._on_utterance, on_speech_start=self._on_speech_start,
+            silence_ms=self.cfg.silence_ms, device=self.cfg.input_device,
         )
         self.hotkeys = Hotkeys(
             hold={
@@ -42,7 +45,7 @@ class App:
             },
             tap={
                 self.cfg.hotkey_read_selection: lambda: self.jobs.put(self._read_selection),
-                self.cfg.hotkey_handsfree: lambda: self.jobs.put(self._toggle_handsfree),
+                self.cfg.hotkey_listen: lambda: self.jobs.put(self._toggle_listening),
                 self.cfg.hotkey_new_chat: self._new_chat,
             },
             on_escape=self._escape,
@@ -65,11 +68,14 @@ class App:
         except Exception as exc:  # most often: no API key yet
             print(f"[brain] Claude is not connected: {exc}")
         self.hotkeys.start()
+        if self.cfg.listen_on_start:
+            self.handsfree.start()
         print(f"[ready] speech-to-text on {self.stt.device}. "
-              f"Hold {self.cfg.hotkey_dictate} to dictate, {self.cfg.hotkey_assistant} to talk to the assistant, "
-              f"{self.cfg.hotkey_read_selection} to read the selection aloud, "
-              f"{self.cfg.hotkey_handsfree} for hands-free, Esc to stop.")
-        self._idle("Ready")
+              f"Say 'Hey {self.name}, ...' (microphone {'on' if self.handsfree.active else 'off'}; "
+              f"{self.cfg.hotkey_listen} toggles it). "
+              f"Hold {self.cfg.hotkey_assistant} to talk, {self.cfg.hotkey_dictate} to dictate, "
+              f"{self.cfg.hotkey_read_selection} to read the selection aloud, Esc to stop.")
+        self._idle(f'Ready. Say "Hey {self.name}"' if self.handsfree.active else "Ready")
 
     def _worker(self) -> None:
         while True:
@@ -83,10 +89,7 @@ class App:
                 self._idle()
 
     def _idle(self, text: str = "") -> None:
-        if self.handsfree.active:
-            self.overlay.set("handsfree", text or "Hands-free: listening for you")
-        else:
-            self.overlay.set("idle", text)
+        self.overlay.set("idle", text)  # the pill hides itself; no badge while waiting for the wake word
 
     # ---- push to talk ----------------------------------------------------
 
@@ -118,8 +121,7 @@ class App:
         print(f"[{mode}] {text}")
         if mode == "dictate":
             self._wait_for_keys_up()
-            inject.type_text(text + (" " if self.cfg.dictate_trailing_space else ""),
-                             press_enter=self.cfg.handsfree_send_enter and self.handsfree.active)
+            inject.type_text(text + (" " if self.cfg.dictate_trailing_space else ""))
             self._idle(text)
         else:
             self._ask(text)
@@ -139,7 +141,11 @@ class App:
     def _confirm(self, title: str, detail: str) -> bool:
         """Claude wants to do something that needs the user's OK. Blocks until they answer."""
         self._say(title)
-        allowed = self.overlay.ask(title, detail)
+        self._confirming = True
+        try:
+            allowed = self.overlay.ask(title, detail)
+        finally:
+            self._confirming = False
         print(f"[confirm] {title!r} -> {'allowed' if allowed else 'denied'}")
         return allowed
 
@@ -154,10 +160,12 @@ class App:
             self.tts.say(text)
 
     def _on_speaking(self, speaking: bool) -> None:
-        self.handsfree.muted = speaking or self.recorder.active  # don't listen to our own voice
+        # Don't listen to our own voice through the speakers (unless the user wears headphones).
+        self.handsfree.muted = (speaking and not self.cfg.barge_in) or self.recorder.active
         if speaking:
             self.overlay.set("speaking", "Speaking... (Esc to stop)")
         else:
+            self._followup_until = time.monotonic() + self.cfg.followup_seconds
             self._idle()
 
     # ---- other actions ---------------------------------------------------
@@ -171,19 +179,76 @@ class App:
         else:
             self._idle("Nothing is selected")
 
-    def _toggle_handsfree(self) -> None:
+    # ---- wake word ---------------------------------------------------------
+
+    def _toggle_listening(self) -> None:
         if self.handsfree.active:
             self.handsfree.stop()
-            self.overlay.set("idle", "Hands-free off")
+            self.overlay.set("idle", "Microphone off")
         else:
             self.handsfree.start()
-            self._idle("Hands-free on: just talk")
+            self._idle(f'Listening for "Hey {self.name}"')
 
-    def _on_handsfree_utterance(self, audio: np.ndarray) -> None:
-        target = self.cfg.handsfree_target
-        if target == "assistant" and self.brain is None:
-            target = "dictate"  # nothing to talk to yet, so type what was said
-        self.jobs.put(lambda: self._handle_audio(audio, target))
+    def _on_speech_start(self) -> None:
+        self._speech_started = time.monotonic()
+        if self._speech_started <= self._followup_until:
+            self.overlay.set("listening", "Listening...")
+
+    def _on_utterance(self, audio: np.ndarray) -> None:
+        """Someone near the microphone said something. Runs on its own thread, not the job
+        worker, so "stop" is heard even while Claude is busy with a long task."""
+        started = self._speech_started
+        text = self.stt.transcribe(audio)
+        action, command = self._route(text, in_followup=started <= self._followup_until)
+        if action == "ignore":
+            if started <= self._followup_until:
+                self._idle()
+            return
+        print(f"[heard] {text!r} -> {action}")
+        if action in ("yes", "no"):
+            self.overlay.answer(action == "yes")
+        elif action == "stop":
+            self._escape()
+            self._idle("Stopped")
+        elif action == "attention":  # just the name: wait for the request
+            self._chime()
+            self._followup_until = time.monotonic() + self.cfg.followup_seconds
+            self.overlay.set("listening", "Yes?")
+        else:
+            self._chime()
+            if self.brain:
+                self.brain.interrupt()  # a new request replaces whatever Claude was doing
+            self.tts.stop()
+            self.overlay.set("thinking", f"You: {command}")
+            self.jobs.put(lambda: self._ask(command))
+
+    def _route(self, text: str, in_followup: bool) -> tuple[str, str]:
+        """Decide what a transcribed utterance means: (action, command)."""
+        if not text:
+            return "ignore", ""
+        command = wake.extract_command(text, self.cfg.wake_word)
+        if self._confirming:
+            if not self.cfg.voice_confirm:
+                return "ignore", ""
+            answer = wake.yes_or_no(text if command is None else command)
+            return (answer, "") if answer else ("ignore", "")
+        if command is None:
+            if not in_followup:
+                return "ignore", ""  # not addressed to the assistant: never leaves this PC
+            command = text.strip()
+        if wake.is_stop(command):
+            return "stop", ""
+        return ("ask", command) if command else ("attention", "")
+
+    @staticmethod
+    def _chime() -> None:
+        def beep() -> None:
+            try:
+                import winsound
+                winsound.Beep(880, 70)
+            except Exception:
+                pass
+        threading.Thread(target=beep, daemon=True).start()
 
     def _escape(self) -> None:
         if self.brain:
@@ -202,31 +267,37 @@ class App:
 
 
 def selftest() -> int:
-    """Speak a sentence into memory, transcribe it back, and compare. Needs no mic or speakers."""
+    """Speak sentences into memory, transcribe them back, and run wake word detection on the
+    result. Needs no mic or speakers."""
     cfg = config_module.load()
-    phrase = "Open the browser and play some music."
-    print("[selftest] loading text-to-speech...")
+    name = cfg.wake_word.strip().capitalize()
+    cases = [  # (spoken, expected command; None = must be ignored)
+        (f"Hey {name}, open my Google Calendar.", "open my google calendar"),
+        (f"{name}, what time is it?", "what time is it"),
+        ("I think the weather is nice today.", None),
+        (f"I was talking to {name} about it yesterday.", None),
+    ]
+    print("[selftest] loading speech models...")
     speaker = Speaker(cfg)
-    start = time.monotonic()
-    samples, rate = speaker.synthesize(phrase)
-    tts_time = time.monotonic() - start
-    samples = np.asarray(samples, dtype=np.float32)
-    seconds = len(samples) / rate
-    print(f"[selftest] synthesized {seconds:.1f}s of speech in {tts_time:.2f}s")
-    resampled = np.interp(np.arange(0, len(samples), rate / 16000), np.arange(len(samples)), samples).astype(np.float32)
-
-    print("[selftest] loading speech-to-text...")
     stt = Transcriber(cfg)
-    start = time.monotonic()
-    heard = stt.transcribe(resampled)
-    print(f"[selftest] transcribed on {stt.device} in {time.monotonic() - start:.2f}s: {heard!r}")
 
     def norm(s: str) -> str:
         return "".join(c for c in s.lower() if c.isalnum() or c == " ").strip()
 
-    ok = norm(heard) == norm(phrase)
-    print("[selftest] PASS" if ok else f"[selftest] FAIL: expected {phrase!r}")
-    return 0 if ok else 1
+    failures = 0
+    for spoken, expected in cases:
+        samples, rate = speaker.synthesize(spoken)
+        samples = np.asarray(samples, dtype=np.float32)
+        audio = np.interp(np.arange(0, len(samples), rate / 16000), np.arange(len(samples)), samples).astype(np.float32)
+        start = time.monotonic()
+        heard = stt.transcribe(audio)
+        took = time.monotonic() - start
+        command = wake.extract_command(heard, cfg.wake_word)
+        ok = (command is None) if expected is None else (command is not None and norm(command) == expected)
+        failures += not ok
+        print(f"[selftest] {'PASS' if ok else 'FAIL'} said {spoken!r} -> heard {heard!r} ({took:.1f}s on {stt.device}) -> command {command!r}")
+    print("[selftest] PASS" if not failures else f"[selftest] {failures} FAILED")
+    return 1 if failures else 0
 
 
 def main() -> None:
