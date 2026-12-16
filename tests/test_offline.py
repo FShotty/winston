@@ -57,9 +57,11 @@ image = Image.open(io.BytesIO(base64.standard_b64decode(shot[0]["source"]["data"
 check("screenshot is a JPEG image block", shot[0]["type"] == "image" and shot[0]["source"]["media_type"] == "image/jpeg")
 png = Computer(1600, "png").run("screenshot", {})
 check("PNG is still available", png[0]["source"]["media_type"] == "image/png")
-# A blank screen (a test machine with nothing open) compresses to almost nothing either way.
-check("JPEG is the smaller upload", len(shot[0]["source"]["data"]) < len(png[0]["source"]["data"])
-      or len(png[0]["source"]["data"]) < 200_000)
+# Compared on a fixed photo-like picture: which is smaller for the real screen depends on what is on it.
+_noise = Image.frombytes("RGB", (640, 360), bytes((i * 37 + (i // 640) * 91 + (i * i) % 251) % 256 for i in range(640 * 360 * 3)))
+check("JPEG is the smaller upload for detailed pictures",
+      len(computer_module._image_block(_noise, "jpeg")[0]["source"]["data"])
+      < len(computer_module._image_block(_noise, "png")[0]["source"]["data"]))
 check("screenshot has the advertised size", image.size == (pc.shot_w, pc.shot_h), f"{image.size}")
 check("screenshot fits the image limits", computer_module._fits(*image.size, 2576))
 check("corner maps to the screen corner", pc._to_screen((pc.shot_w - 1, pc.shot_h - 1))[0] >= pc.left + pc.width - 3)

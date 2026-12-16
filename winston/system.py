@@ -160,8 +160,7 @@ def ask_running_copy_to_show_window() -> bool:
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
             client.settimeout(2)
-            client.connect(str(_SOCKET_FILE))
-            client.sendall(b"show")
+            client.connect(str(_SOCKET_FILE))  # connecting is the whole message
         return True
     except OSError:
         return False
