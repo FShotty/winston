@@ -32,15 +32,21 @@ The first run downloads the speech models (about 800 MB) into `models/`.
 
 ## The app
 
-Winston lives as a **W** icon by the clock. Click it (or press `Ctrl+Alt+S`) for the Winston window:
+Winston lives as a bow tie icon by the clock. Click it (or press `Ctrl+Alt+S`) for the Winston window:
 
-- **Usage**: which model is in use, how many requests and tokens went to Claude today, this
-  week and in total, and an estimated cost. Estimates use list prices; your real bill is in the
-  Claude Console.
-- **Talking / Voice / Claude**: the settings, including the name, the voice, the model, thinking
-  effort and fast mode. "Save and restart" applies them.
-- **App**: add Winston to the Start menu and desktop (it then starts with no console window),
-  open the log, start a new conversation, quit.
+- **Home**: what Winston is doing right now, the conversation so far, and buttons for the
+  microphone, a new conversation and stop.
+- **Usage**: requests, tokens and estimated cost for today, the week and all time, a 14-day
+  chart and a per-model breakdown. Estimates use list prices; your real bill is in the Claude
+  Console.
+- **Conversation / Voice / Intelligence**: the settings, including the name, the voice, the
+  model, thinking effort and fast mode. "Save and restart" applies them.
+- **App**: keyboard shortcuts, add Winston to the Start menu and desktop (it then starts with
+  no console window), open the log, restart, quit.
+
+The window is a web page shown in a native window (Edge WebView2, which ships with Windows 11).
+It is served by Winston itself on `127.0.0.1` only, and every request needs a random token that
+only the window is given, so nothing else on the PC or the network can read or change it.
 
 Right-click the icon to mute the microphone or quit.
 

@@ -20,10 +20,10 @@ def _dress(win) -> None:
         dark = ctypes.c_int(1)
         ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(dark), ctypes.sizeof(dark))
         from .config import ROOT
-        from .tray import icon_image
+        from .tray import save_ico
         icon = ROOT / "winston.ico"
         if not icon.exists():
-            icon_image(256).save(icon, format="ICO", sizes=[(256, 256), (48, 48), (32, 32), (16, 16)])
+            save_ico(icon)
         win.iconbitmap(str(icon))
     except Exception:
         pass
@@ -54,11 +54,13 @@ class Overlay:
         self.label.pack(side="left", padx=(8, 20), pady=10)
         self._hide_job = None
         self._finish_dialog = None
+        self.state = ("idle", "")
         self.voice_hint = False  # the app turns this on when spoken yes/no is available
         self.root.withdraw()
         self.root.after(50, self._drain)
 
     def set(self, state: str, text: str = "") -> None:
+        self.state = (state, text)  # read by the window to show what Winston is doing
         self._updates.put((state, text))
 
     def ask(self, title: str, detail: str = "", timeout: float = 60) -> bool:
@@ -110,7 +112,7 @@ class Overlay:
         ctk.CTkLabel(buttons, text="Or say yes or no" if self.voice_hint else "", text_color=t.FAINT,
                      font=ctk.CTkFont(family=t.FONT, size=12)).pack(side="left")
         ctk.CTkButton(buttons, text="Allow", width=110, height=38, corner_radius=10, fg_color=t.ACCENT,
-                      hover_color=t.ACCENT_HOVER, text_color="#0B0D12",
+                      hover_color=t.ACCENT_HOVER, text_color=t.ON_ACCENT,
                       font=ctk.CTkFont(family=t.FONT, size=14, weight="bold"),
                       command=lambda: finish(True)).pack(side="right")
         ctk.CTkButton(buttons, text="Deny", width=110, height=38, corner_radius=10, fg_color="transparent",

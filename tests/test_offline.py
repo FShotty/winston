@@ -420,4 +420,79 @@ with tempfile.TemporaryDirectory() as tmp:
     kw = reqs[0]["kwargs"]
     check("Opus 5.5 gets fallback, and fast mode when switched on", kw.get("fallbacks") == "default" and kw.get("speed") == "fast")
 
+# ---- the window's server ------------------------------------------------------------
+print("window server")
+import urllib.error  # noqa: E402
+import urllib.request  # noqa: E402
+from collections import deque  # noqa: E402
+
+from winston import server as server_module  # noqa: E402
+from winston.config import Config as _Config  # noqa: E402
+
+usage.LOG_PATH = _scratch / "usage3.jsonl"
+usage.record("claude-opus-5-5", NS(input_tokens=1000, output_tokens=100))
+days = usage.daily(14)
+check("daily usage covers 14 days and ends today", len(days) == 14 and days[-1]["calls"] == 1 and days[0]["calls"] == 0)
+
+good = settings_ui.validate({"conversation_seconds": "60", "barge_in": False, "tts_speed": 1.2, "hotkey_dictate": "x"})
+check("settings are tidied, and ones the window doesn't show are dropped",
+      good == {"conversation_seconds": 60, "barge_in": False, "tts_speed": 1.2}, str(good))
+for bad in ({"conversation_seconds": "lots"}, {"barge_ratio": 99}, {"wake_word": "  "}, {"claude_effort": "extreme"},
+            {"barge_in": "yes"}, {"tts_speed": float("nan")}):
+    try:
+        settings_ui.validate(bad)
+        check(f"bad setting {bad} is refused", False)
+    except ValueError:
+        check(f"bad setting {list(bad)[0]} is refused", True)
+
+calls = []
+fake_app = NS(
+    name="Winston", cfg=_Config(), overlay=NS(state=("idle", "")), tts=None, stt=NS(device="cpu"),
+    handsfree=NS(active=False), _in_session=lambda when: False, activity=deque([{"who": "you", "text": "<b>hi</b>", "time": 1.0}]),
+    jobs=NS(put=lambda job: calls.append("mic")), _toggle_listening=None, _new_chat=lambda: calls.append("new_chat"),
+    stop_everything=lambda: calls.append("stop"), restart=lambda reopen_window=False: calls.append("restart"),
+    quit=lambda: calls.append("quit"), workspace_path=lambda: _scratch)
+srv = server_module.WindowServer(fake_app)
+base = f"http://127.0.0.1:{srv.port}"
+
+
+def call(path, token=None, body=None, host=None):
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["X-Winston-Token"] = token
+    if host:
+        headers["Host"] = host
+    request = urllib.request.Request(base + path, headers=headers, data=json.dumps(body).encode() if body is not None else None)
+    try:
+        with urllib.request.urlopen(request, timeout=5) as reply:
+            return reply.status, reply.read()
+    except urllib.error.HTTPError as exc:
+        return exc.code, b""
+
+
+check("the server listens on this PC only", srv.httpd.server_address[0] == "127.0.0.1")
+check("the page needs the token in its address", call(f"/app/{srv.token}/")[0] == 200 and call("/app/wrong/")[0] == 403)
+check("reading state without the token is refused", call("/api/state")[0] == 403 and call("/api/state", "wrong")[0] == 403)
+check("actions without the token are refused", call("/api/action", None, {"name": "quit"})[0] == 403 and calls == [])
+check("a request arriving under another site's name is refused", call("/api/state", srv.token, host="evil.example")[0] == 403)
+code, raw = call("/api/state", srv.token)
+state = json.loads(raw)
+check("state reports model, usage, settings and conversation", code == 200 and state["model"]["id"] == "claude-opus-5-5"
+      and len(state["usage"]["daily"]) == 14 and state["settings"]["wake_word"] == "Winston" and state["activity"][0]["text"] == "<b>hi</b>")
+check("state never includes the API key", b"sk-ant" not in raw and b"ANTHROPIC_API_KEY" not in raw)
+code, raw = call("/api/save", srv.token, {"values": {"conversation_seconds": "lots"}})
+check("a bad value is reported and nothing is saved", json.loads(raw)["ok"] is False)
+settings_ui.CONFIG_PATH.write_text("{}", encoding="utf-8")
+code, raw = call("/api/save", srv.token, {"values": {"conversation_seconds": 60, "claude_effort": "low"}})
+check("saving writes only what differs from the defaults", json.loads(raw)["ok"] is True
+      and json.loads(settings_ui.CONFIG_PATH.read_text(encoding="utf-8")) == {"conversation_seconds": 60})
+call("/api/action", srv.token, {"name": "new_chat"})
+call("/api/action", srv.token, {"name": "stop"})
+check("window buttons reach the app", calls == ["new_chat", "stop"] and len(fake_app.activity) == 0, str(calls))
+check("an unknown action is refused", json.loads(call("/api/action", srv.token, {"name": "format_disk"})[1])["ok"] is False)
+page_html = (Path(server_module.UI_FILE)).read_text(encoding="utf-8")
+check("the page loads nothing from the internet", "https://" not in page_html and "http://www.w3.org/2000/svg" in page_html
+      and page_html.count("http://") == 1)
+srv.httpd.shutdown()
+
 print(f"\n{passed} checks passed")

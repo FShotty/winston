@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import deque
 from pathlib import Path
 from typing import Callable
 
@@ -28,8 +29,12 @@ class App:
         self.cfg = config_module.load()
         self.overlay = Overlay()
         self.overlay.voice_hint = self.cfg.voice_confirm
+        self._window_lock = threading.Lock()
         self.jobs: queue.Queue[Callable[[], None]] = queue.Queue()
         self.brain: Brain | None = None
+        self.activity: deque = deque(maxlen=40)  # the conversation, as shown in the window
+        self.server = None
+        self._window = None
         self.tray = None
 
         self.overlay.set("thinking", "Loading speech models (first run downloads them)...")
@@ -97,13 +102,29 @@ class App:
         except Exception as exc:
             print(f"[tray] no tray icon: {exc!r}")
         self._idle(f'Ready. Say "Hey {self.name}"' if self.handsfree.active else "Ready")
+        if "--window" in sys.argv:
+            self.open_settings()
 
     # ---- the app window ----------------------------------------------------
 
     def open_settings(self) -> None:
-        """Open the settings and usage window. Safe to call from any thread."""
-        from .settings_ui import SettingsWindow
-        self.overlay.root.after(0, lambda: SettingsWindow.show(self))
+        """Open the Winston window, or bring it forward if it is open. Safe to call from any thread."""
+        with self._window_lock:
+            if self.server is None:
+                from .server import WindowServer
+                self.server = WindowServer(self)
+            if self._window is not None and self._window.poll() is None:
+                self.server.focus_requests += 1  # the window watches this number and comes forward
+                return
+            try:
+                self._window = subprocess.Popen(
+                    [sys.executable, "-m", "winston.window", self.server.url, self.server.token], cwd=ROOT,
+                    creationflags=subprocess.CREATE_NO_WINDOW)
+            except Exception as exc:
+                print(f"[window] could not open: {exc!r}")
+
+    def stop_everything(self) -> None:
+        self._escape()
 
     def workspace_path(self) -> Path:
         path = Path(self.cfg.workspace).expanduser()
@@ -114,11 +135,11 @@ class App:
         self._shutdown()
         os._exit(0)
 
-    def restart(self) -> None:
+    def restart(self, reopen_window: bool = False) -> None:
         """Start a fresh copy (picking up new settings) and exit this one."""
         self._shutdown()
         release_single_instance()
-        subprocess.Popen([sys.executable, "-m", "winston"], cwd=ROOT)
+        subprocess.Popen([sys.executable, "-m", "winston"] + (["--window"] if reopen_window else []), cwd=ROOT)
         os._exit(0)
 
     def _shutdown(self) -> None:
@@ -127,6 +148,8 @@ class App:
         if self.tts:
             self.tts.stop()
         self.handsfree.stop()
+        if self._window is not None and self._window.poll() is None:
+            self._window.terminate()
         if self.tray is not None:
             try:
                 self.tray.stop()  # otherwise a dead icon lingers by the clock
@@ -214,12 +237,16 @@ class App:
             return
         self.overlay.set("thinking", f"You: {text}")
         self._busy = True
+        mine = {"who": "you", "text": text, "time": time.time()}
+        self.activity.append(mine)
         try:
             self.brain.respond(text, self._say)
         finally:
             self._busy = False
             if not self.brain.ignored:  # overheard chatter must not keep the conversation open forever
                 self._open_session()
+            elif mine in self.activity:
+                self.activity.remove(mine)
         if not self.tts.speaking:
             self._idle()
 
@@ -241,6 +268,7 @@ class App:
 
     def _say(self, text: str) -> None:
         print(f"[assistant] {text}")
+        self.activity.append({"who": "winston", "text": text, "time": time.time()})
         if self.cfg.speak_replies and self.tts:
             self.tts.say(text)
 

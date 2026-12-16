@@ -66,6 +66,23 @@ def _entries() -> list[dict]:
     return entries
 
 
+def daily(days: int = 14, now: datetime.datetime | None = None) -> list[dict]:
+    """Estimated cost and request count for each of the last `days` days, oldest first."""
+    today = (now or datetime.datetime.now()).date()
+    span = [today - datetime.timedelta(days=n) for n in range(days - 1, -1, -1)]
+    rows = {day: {"day": day.isoformat(), "label": f"{day:%b} {day.day}", "short": str(day.day), "cost": 0.0, "calls": 0}
+            for day in span}
+    for entry in _entries():
+        try:
+            row = rows.get(datetime.datetime.fromisoformat(entry["time"]).date())
+        except (KeyError, ValueError):
+            continue
+        if row is not None:
+            row["calls"] += 1
+            row["cost"] += entry.get("cost") or 0.0
+    return list(rows.values())
+
+
 def summary(now: datetime.datetime | None = None) -> dict[str, dict]:
     """Totals for today, the last 7 days, and all time, plus a per-model breakdown."""
     now = now or datetime.datetime.now()

@@ -9,6 +9,7 @@ pyautogui
 pynput
 pyperclip
 pystray
+pywebview
 sounddevice
 soundfile
 # NVIDIA graphics cards only: lets speech recognition run on the GPU. Safe to remove otherwise.
