@@ -80,3 +80,19 @@ def trails_off(text: str) -> bool:
 
 def is_stop(command: str) -> bool:
     return re.sub(r"[^a-z' ]", "", command.lower()).strip() in _STOP_COMMANDS
+
+
+_WINDOW_VERB = r"(open|show|pull up|bring up|launch|display|see)"
+_WINDOW_NOUN = r"(settings|window|app|ui|interface|dashboard|usage|menu|control panel|home ?page|screen)"
+
+
+def wants_window(command: str, name: str = "Winston") -> bool:
+    """True for a short request to see Winston's own window: "open your settings",
+    "show me the Winston app", "pull up my usage". Not "open Windows settings"."""
+    text = re.sub(r"[^a-z' ]", " ", command.lower())
+    if len(text.split()) > 12 or not re.search(rf"\b{_WINDOW_VERB}\b", text):
+        return False
+    own = rf"(your|yourself|{re.escape(name.lower())}(?:'s)?)"
+    if re.search(rf"\b{own}\b.*\b{_WINDOW_NOUN}\b", text):
+        return True
+    return bool(re.search(r"\b(my|the) usage\b", text))

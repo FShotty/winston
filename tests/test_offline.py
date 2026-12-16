@@ -495,4 +495,12 @@ check("the page loads nothing from the internet", "https://" not in page_html an
       and page_html.count("http://") == 1)
 srv.httpd.shutdown()
 
+print("opening the window by voice")
+for said in ("open your settings", "Show me the Winston app.", "pull up my usage", "can you open the Winston UI",
+             "open up your window please", "bring up Winston's dashboard"):
+    check(f"'{said}' opens the window", wake.wants_window(said))
+for said in ("open Windows settings", "open my Google Calendar", "open the settings app", "show me the weather",
+             "what is your usage policy", "open YouTube and show me your favourite video about usage of app windows today ok"):
+    check(f"'{said[:40]}' goes to Claude", not wake.wants_window(said))
+
 print(f"\n{passed} checks passed")

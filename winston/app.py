@@ -102,6 +102,7 @@ class App:
         except Exception as exc:
             print(f"[tray] no tray icon: {exc!r}")
         self._idle(f'Ready. Say "Hey {self.name}"' if self.handsfree.active else "Ready")
+        listen_for_show_requests(self)
         if "--window" in sys.argv:
             self.open_settings()
 
@@ -231,6 +232,12 @@ class App:
     # ---- assistant -------------------------------------------------------
 
     def _ask(self, text: str) -> None:
+        if wake.wants_window(text, self.name):  # no need to ask Claude for this one
+            self.open_settings()
+            self._say("Here you are.")
+            if not self.tts.speaking:
+                self._idle()
+            return
         if self.brain is None:
             self.overlay.set("speaking", f"You: {text}")
             self._say("I heard you, but Claude isn't connected yet. Add your API key to the dot env file and restart me.")
@@ -500,6 +507,37 @@ def claim_single_instance() -> bool:
     return ctypes.windll.kernel32.GetLastError() != 183  # ERROR_ALREADY_EXISTS
 
 
+_SHOW_EVENT = "WinstonShowWindow"
+
+
+def ask_running_copy_to_show_window() -> bool:
+    """Starting Winston a second time just brings up the first copy's window."""
+    import ctypes
+    kernel32 = ctypes.windll.kernel32
+    kernel32.OpenEventW.restype = ctypes.c_void_p
+    handle = kernel32.OpenEventW(0x0002, False, _SHOW_EVENT)  # EVENT_MODIFY_STATE
+    if not handle:
+        return False  # a copy from before this feature existed
+    kernel32.SetEvent(ctypes.c_void_p(handle))
+    kernel32.CloseHandle(ctypes.c_void_p(handle))
+    return True
+
+
+def listen_for_show_requests(app) -> None:
+    import ctypes
+    kernel32 = ctypes.windll.kernel32
+    kernel32.CreateEventW.restype = ctypes.c_void_p
+    handle = kernel32.CreateEventW(None, False, False, _SHOW_EVENT)
+    if not handle:
+        return
+
+    def wait() -> None:
+        while kernel32.WaitForSingleObject(ctypes.c_void_p(handle), 0xFFFFFFFF) == 0:
+            app.open_settings()
+
+    threading.Thread(target=wait, daemon=True).start()
+
+
 def release_single_instance() -> None:
     global _mutex
     if _mutex:
@@ -521,10 +559,15 @@ def main() -> None:
         sys.stdout = sys.stderr = log
         print(f"\n--- started {time.strftime('%Y-%m-%d %H:%M:%S')} ---")
     if not claim_single_instance():
+        if ask_running_copy_to_show_window():
+            print("Winston is already running; asked it to show its window.")
+            sys.exit(0)
         print("Winston is already running. Use its icon by the clock, or quit it first.")
         try:
             import ctypes
-            ctypes.windll.user32.MessageBoxW(None, "Winston is already running.\nLook for the W icon by the clock.",
+            ctypes.windll.user32.MessageBoxW(None, "An older copy of Winston is already running and it has no window.\n\n"
+                                             "Close it first (close its console window, or end python.exe in "
+                                             "Task Manager), then start Winston again.",
                                              "Winston", 0x40)
         except Exception:
             pass
