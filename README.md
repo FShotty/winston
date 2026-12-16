@@ -32,19 +32,41 @@ The first run downloads the speech models (about 800 MB) into `models/`.
 
 ## Talking to Winston
 
-No keys needed. The microphone listens all the time and everything it hears is transcribed
-on your PC. Only what you say after the name is sent to Claude.
+No keys needed. Say the name once to start a conversation, then just talk.
 
 | Say | What happens |
 |---|---|
-| "Hey Winston, open my Google Calendar" | Winston does it and tells you how it went. |
-| "Winston?" | A beep, then it waits for your request. |
-| (a reply within 8 seconds of Winston finishing) | Follow-ups need no name. |
-| "Winston, stop" | Halts whatever it is doing. |
+| "Hey Winston, open my Google Calendar" | A beep, then Winston does it and tells you how it went. |
+| (anything, for 45 seconds after Winston last spoke) | The conversation stays open: no name needed. |
+| (start talking while Winston is speaking) | Winston pauses and listens. If it was just a noise, it carries on. |
+| "Stop" / "Wait" | Halts whatever it is doing. |
+| "That's all" / "Thanks" / "Goodbye" | Ends the conversation; Winston waits for its name again. |
 | "Yes" / "No" | Answers an Allow/Deny question. |
 
-Winston can't hear you while it is speaking unless you wear headphones and set `barge_in`
-to `true`; use `Esc` to cut it off. Change the name with `wake_word` in `config.json`.
+A blue "Listening. Just talk." pill shows while the conversation is open. If you pause on a word
+like "uh", "and" or "the", Winston waits a few seconds for the rest instead of jumping in.
+
+Everything the microphone hears is transcribed on your PC. Outside a conversation, only speech
+that starts with the name is sent to Claude. During one, everything said near the microphone is
+sent, and Claude is told to ignore what clearly isn't meant for it.
+
+Cutting in works by loudness: you have to be clearly louder at the microphone than Winston's own
+voice coming out of the speakers. If Winston keeps pausing by itself, raise `barge_ratio`, turn
+the speakers down, or use headphones; if it never hears you cut in, lower `barge_ratio`. Set
+`barge_in` to `false` to switch it off.
+
+## Speed
+
+- Speech recognition uses an NVIDIA graphics card when there is one (about 0.2 s per sentence
+  instead of 1.5 s on the CPU).
+- `claude_effort` is `low` by default. `medium` thinks longer and is slower.
+- `claude_fast: true` turns on Claude's fast mode: noticeably quicker replies at about twice
+  the price.
+- `claude_model` can be `claude-sonnet-5-5` or `claude-haiku-5-5` for quicker, cheaper, less
+  capable replies.
+- After each batch of screen actions Winston sends Claude a fresh screenshot unasked, and Claude
+  is told to chain several actions per turn. Screen control is still several seconds per step,
+  so bulk jobs in a website are the slowest thing it does.
 
 ## Keys
 
@@ -59,8 +81,8 @@ to `true`; use `Esc` to cut it off. Change the name with `wake_word` in `config.
 
 Throwing the mouse into a corner of the screen also halts Claude.
 
-Settings (hotkeys, voice, model, effort, workspace folder) are in `config.json`, created on
-first run. Defaults and explanations are in `winston/config.py`.
+To change a setting, add it to `config.json` (created on first run). Every setting, its
+default and what it does is listed in `winston/config.py`.
 
 ## What Claude can do
 
@@ -85,8 +107,8 @@ Claude is acting on your real PC with your real accounts, so:
 - Allow/Deny can be answered by voice. Any voice the microphone picks up saying exactly "yes"
   while a question is open would approve it, including a video playing. Set `voice_confirm`
   to `false` to require a click.
-- In the 8 seconds after a reply, anything said near the microphone is treated as a follow-up
-  and sent to Claude. Set `followup_seconds` to `0` to always require the name.
+- While a conversation is open, anything said near the microphone is sent to Claude. Set
+  `conversation_seconds` to `0` to always require the name.
 
 ## Tests
 

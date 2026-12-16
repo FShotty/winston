@@ -55,11 +55,15 @@ def fit_size(width: int, height: int, max_edge: int) -> tuple[int, int]:
     return (lo, max(round(lo / aspect), 1)) if width >= height else (max(round(lo * aspect), 1), lo)
 
 
-def _image_block(image: Image.Image) -> list[dict]:
+def _image_block(image: Image.Image, fmt: str = "jpeg") -> list[dict]:
     buffer = io.BytesIO()
-    image.save(buffer, format="PNG", optimize=True)
+    if fmt == "png":
+        image.save(buffer, format="PNG", compress_level=3)
+    else:
+        image.save(buffer, format="JPEG", quality=85)
     data = base64.standard_b64encode(buffer.getvalue()).decode("ascii")
-    return [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}}]
+    media = "image/png" if fmt == "png" else "image/jpeg"
+    return [{"type": "image", "source": {"type": "base64", "media_type": media, "data": data}}]
 
 
 def _key_name(name: str) -> str:
@@ -80,8 +84,9 @@ def _combo(text: str) -> list[str]:
 
 
 class Computer:
-    def __init__(self, max_edge: int = 1600):
+    def __init__(self, max_edge: int = 1366, image_format: str = "jpeg"):
         self.max_edge = max_edge
+        self.image_format = image_format
         with mss.mss() as grabber:
             monitor = grabber.monitors[1]  # primary display
         self.left, self.top = monitor["left"], monitor["top"]
@@ -131,7 +136,7 @@ class Computer:
         image = self._grab()
         if image.size != (self.shot_w, self.shot_h):
             image = image.resize((self.shot_w, self.shot_h), Image.LANCZOS)
-        return _image_block(image)
+        return _image_block(image, self.image_format)
 
     def _do_zoom(self, args):
         x0, y0, x1, y1 = args["region"]
@@ -143,7 +148,7 @@ class Computer:
         # Scale to fit within the usual screenshot dimensions, keeping the aspect ratio.
         factor = min(self.shot_w / crop.width, self.shot_h / crop.height)
         size = (max(round(crop.width * factor), 1), max(round(crop.height * factor), 1))
-        return _image_block(crop.resize(size, Image.LANCZOS))
+        return _image_block(crop.resize(size, Image.LANCZOS), self.image_format)
 
     # ---- mouse -----------------------------------------------------------
 

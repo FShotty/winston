@@ -6,7 +6,7 @@ import re
 
 _GREETINGS = {"hey", "hi", "hello", "ok", "okay", "yo", "oh", "so", "and", "um", "uh", "well", "alright"}
 _STOP_COMMANDS = {"stop", "cancel", "never mind", "nevermind", "be quiet", "quiet", "shut up", "stop talking",
-                  "that's enough", "thats enough", "stop it"}
+                  "that's enough", "thats enough", "stop it", "wait", "hold on", "wait stop", "stop stop", "pause"}
 
 
 def _clean(word: str) -> str:
@@ -50,6 +50,32 @@ def yes_or_no(text: str) -> str | None:
     a spoken approval should never be read into a longer sentence."""
     said = re.sub(r"[^a-z' ]", "", text.lower()).strip()
     return "yes" if said in _YES else "no" if said in _NO else None
+
+
+_GOODBYES = {"goodbye", "bye", "bye bye", "that's all", "thats all", "that's it", "thats it", "that is all",
+             "thanks that's all", "thank you that's all", "go to sleep", "stop listening", "we're done", "were done",
+             "i'm done", "im done", "thanks", "thank you", "thanks winston", "thank you winston", "goodnight", "good night"}
+
+# Words nobody ends a finished request on: the speaker has paused mid-thought.
+_TRAILING = {"uh", "um", "er", "erm", "hmm", "and", "but", "so", "or", "then", "because", "to", "the", "a", "an",
+             "my", "your", "for", "with", "of", "like", "on", "in", "at", "from", "into", "about", "is", "are",
+             "can", "could", "would", "please", "also", "that", "this", "if", "when", "i", "you", "we"}
+
+
+def is_goodbye(command: str) -> bool:
+    """The user is ending the conversation; go back to waiting for the wake word."""
+    return re.sub(r"[^a-z' ]", "", command.lower()).strip() in _GOODBYES
+
+
+def trails_off(text: str) -> bool:
+    """True when the utterance looks unfinished ("could you open, uh"), so more is probably coming."""
+    stripped = text.strip()
+    if not stripped:
+        return False
+    if stripped.endswith(("...", "\u2026", ",", "-")):
+        return True
+    words = stripped.split()
+    return _clean(words[-1]) in _TRAILING
 
 
 def is_stop(command: str) -> bool:

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, fields
+from dataclasses import dataclass, fields
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -35,19 +35,24 @@ class Config:
     wake_word: str = "Winston"              # also the assistant's name
     listen_on_start: bool = True            # start with the microphone listening for the wake word
     silence_ms: int = 800                   # pause that ends an utterance
-    followup_seconds: int = 8               # after a reply, you can answer without saying the name again
+    conversation_seconds: int = 45          # after a reply, keep listening this long without needing the name
+    trail_off_seconds: float = 3.0          # if you stop on "uh" / "and" / "the", wait this long for the rest
     voice_confirm: bool = True              # answer Allow/Deny questions by saying "yes" or "no"
-    barge_in: bool = False                  # keep listening while speaking (use with headphones only)
+    barge_in: bool = True                   # start talking and Winston pauses to listen
+    barge_ratio: float = 1.6                # how much louder than Winston's own voice you must be to cut in
 
     # Dictation
     dictate_trailing_space: bool = True
 
     # Claude
     claude_model: str = "claude-opus-5-5"
-    claude_effort: str = "medium"           # low / medium / high: lower is faster and cheaper
+    claude_effort: str = "low"              # low / medium / high: lower is faster and cheaper
+    claude_fast: bool = False               # fast mode: quicker replies at about twice the price
     workspace: str = "~/WinstonProjects"   # where Claude builds things
     confirm_shell: bool = True              # ask before every PowerShell command
-    screenshot_max_edge: int = 1600         # screenshots are scaled to this width before sending
+    screenshot_max_edge: int = 1366         # screenshots are scaled to this width before sending
+    screenshot_format: str = "jpeg"         # jpeg uploads much faster; png is sharper
+    auto_screenshot: bool = True            # send Claude a fresh screenshot after its actions, saving a round trip
     max_steps: int = 40                     # tool rounds allowed for one spoken request
     conversation_idle_minutes: int = 15     # after this long without talking, start a fresh conversation
 
@@ -63,7 +68,7 @@ def load() -> Config:
         for key, value in data.items():
             if key in known:
                 setattr(cfg, key, value)
-            else:
+            elif not key.startswith("_"):
                 print(f"[config] ignoring unknown setting: {key}")
     return cfg
 
@@ -84,5 +89,8 @@ def load_env() -> None:
 
 
 def write_default() -> None:
+    """config.json holds only what you change, so improved defaults reach you on update."""
     if not CONFIG_PATH.exists():
-        CONFIG_PATH.write_text(json.dumps(asdict(Config()), indent=2), encoding="utf-8")
+        note = {"_help": "Add settings here to override the defaults listed in winston/config.py, "
+                         "for example \"claude_effort\": \"medium\"."}
+        CONFIG_PATH.write_text(json.dumps(note, indent=2), encoding="utf-8")

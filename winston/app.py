@@ -32,11 +32,18 @@ class App:
         self.recorder = Recorder(self.cfg.input_device)
         self.name = self.cfg.wake_word.strip().capitalize() or "Winston"
         self._speech_started = 0.0   # when the utterance being captured began
-        self._followup_until = 0.0   # until then, replies need no wake word
+        self._session_until = 0.0    # the conversation is open until then: no wake word needed
+        self._busy = False           # Claude is working on a request
+        self._session_pill = False   # the "listening" pill is showing
         self._confirming = False     # an Allow/Deny dialog is open
+        self._barged = False         # the user cut in and speech is paused, waiting to hear what they said
+        self._false_barges = 0       # times this reply was paused by something that wasn't the user
+        self._held = ""              # an unfinished request, waiting for the rest of the sentence
+        self._held_token = 0
         self.handsfree = HandsFree(
             self._on_utterance, on_speech_start=self._on_speech_start,
             silence_ms=self.cfg.silence_ms, device=self.cfg.input_device,
+            on_barge=self._on_barge, on_discard=self._on_discard, barge_ratio=self.cfg.barge_ratio,
         )
         self.hotkeys = Hotkeys(
             hold={
@@ -55,6 +62,7 @@ class App:
 
     def run(self) -> None:
         threading.Thread(target=self._worker, daemon=True).start()
+        threading.Thread(target=self._session_watch, daemon=True).start()
         self.jobs.put(self._load_models)
         self.overlay.run()  # blocks on the main thread until the window closes
 
@@ -62,6 +70,7 @@ class App:
         self.stt = Transcriber(self.cfg)
         self.tts = Speaker(self.cfg)
         self.tts.on_state = self._on_speaking
+        self.tts.on_playback = self.handsfree.note_playback
         try:
             self.brain = Brain(self.cfg, confirm=self._confirm,
                                on_status=lambda text: self.overlay.set("thinking", text))
@@ -89,7 +98,30 @@ class App:
                 self._idle()
 
     def _idle(self, text: str = "") -> None:
-        self.overlay.set("idle", text)  # the pill hides itself; no badge while waiting for the wake word
+        if self._in_session(time.monotonic()) and self.handsfree.active:
+            self._session_pill = True
+            self.overlay.set("handsfree", text or "Listening. Just talk.")
+        else:
+            self._session_pill = False
+            self.overlay.set("idle", text)  # hides itself; nothing on screen while waiting for the wake word
+
+    # ---- conversation session ----------------------------------------------
+
+    def _in_session(self, when: float) -> bool:
+        """During a conversation the user just talks; outside one, they must say the name."""
+        return self._busy or when <= self._session_until
+
+    def _open_session(self) -> None:
+        self._session_until = time.monotonic() + self.cfg.conversation_seconds
+
+    def _session_watch(self) -> None:
+        """Take the "listening" pill down when the conversation times out."""
+        while True:
+            time.sleep(0.5)
+            if (self._session_pill and not self._in_session(time.monotonic())
+                    and not self.handsfree.in_speech and not (self.tts and self.tts.speaking)):
+                self._session_pill = False
+                self.overlay.set("idle", f'Say "Hey {self.name}" when you need me')
 
     # ---- push to talk ----------------------------------------------------
 
@@ -134,7 +166,13 @@ class App:
             self._say("I heard you, but Claude isn't connected yet. Add your API key to the dot env file and restart me.")
             return
         self.overlay.set("thinking", f"You: {text}")
-        self.brain.respond(text, self._say)
+        self._busy = True
+        try:
+            self.brain.respond(text, self._say)
+        finally:
+            self._busy = False
+            if not self.brain.ignored:  # overheard chatter must not keep the conversation open forever
+                self._open_session()
         if not self.tts.speaking:
             self._idle()
 
@@ -160,12 +198,17 @@ class App:
             self.tts.say(text)
 
     def _on_speaking(self, speaking: bool) -> None:
-        # Don't listen to our own voice through the speakers (unless the user wears headphones).
+        # With barge-in the mic stays open and listens for the user talking over the voice;
+        # without it, the mic is closed so Winston doesn't hear itself.
         self.handsfree.muted = (speaking and not self.cfg.barge_in) or self.recorder.active
+        self.handsfree.set_echo(speaking)
+        self._false_barges = 0
         if speaking:
-            self.overlay.set("speaking", "Speaking... (Esc to stop)")
+            self.overlay.set("speaking", "Speaking... (just talk to cut in)" if self.cfg.barge_in
+                             else "Speaking... (Esc to stop)")
         else:
-            self._followup_until = time.monotonic() + self.cfg.followup_seconds
+            self._barged = False
+            self._open_session()
             self._idle()
 
     # ---- other actions ---------------------------------------------------
@@ -179,11 +222,14 @@ class App:
         else:
             self._idle("Nothing is selected")
 
-    # ---- wake word ---------------------------------------------------------
+    # ---- listening -----------------------------------------------------------
 
     def _toggle_listening(self) -> None:
         if self.handsfree.active:
             self.handsfree.stop()
+            self._session_until = 0.0
+            self._resume_speech()
+            self._session_pill = False
             self.overlay.set("idle", "Microphone off")
         else:
             self.handsfree.start()
@@ -191,54 +237,121 @@ class App:
 
     def _on_speech_start(self) -> None:
         self._speech_started = time.monotonic()
-        if self._speech_started <= self._followup_until:
+        if self._in_session(self._speech_started):
             self.overlay.set("listening", "Listening...")
+
+    def _on_barge(self) -> None:
+        """The user started talking while Winston was speaking: go quiet and hear them out."""
+        self._barged = True
+        self._speech_started = time.monotonic()
+        self.tts.pause()
+        self.overlay.set("listening", "Listening...")
+
+    def _on_discard(self) -> None:
+        """A noise looked like speech but wasn't. If it paused Winston, carry on talking."""
+        self._resume_speech()
+        if not self.tts.speaking:
+            self._idle()
+
+    def _resume_speech(self) -> None:
+        self._barged = False
+        if self.tts and self.tts.paused:
+            self._false_barges += 1
+            if self._false_barges >= 2:
+                self.handsfree.muted = True  # the room is fooling us: stop listening until this reply ends
+            self.handsfree.resume_echo()
+            self.tts.resume()
+            self.overlay.set("speaking", "Speaking... (just talk to cut in)")
 
     def _on_utterance(self, audio: np.ndarray) -> None:
         """Someone near the microphone said something. Runs on its own thread, not the job
         worker, so "stop" is heard even while Claude is busy with a long task."""
-        started = self._speech_started
+        started, barged = self._speech_started, self._barged
+        was_in_session = self._in_session(started) or barged
         text = self.stt.transcribe(audio)
-        action, command = self._route(text, in_followup=started <= self._followup_until)
+        action, command, addressed = self._route(text, in_session=was_in_session)
         if action == "ignore":
-            if started <= self._followup_until:
+            self._resume_speech()  # a cough or background voice: finish the sentence
+            if not self.tts.speaking:
                 self._idle()
             return
         print(f"[heard] {text!r} -> {action}")
+        self._barged = False
         if action in ("yes", "no"):
+            self.tts.stop()
             self.overlay.answer(action == "yes")
         elif action == "stop":
+            self._held = ""
             self._escape()
+            self._open_session()
             self._idle("Stopped")
+        elif action == "sleep":
+            self._held = ""
+            self.tts.stop()
+            self._session_until = 0.0
+            self._session_pill = False
+            self.overlay.set("idle", f'Okay. Say "Hey {self.name}" when you need me')
         elif action == "attention":  # just the name: wait for the request
+            self.tts.stop()
             self._chime()
-            self._followup_until = time.monotonic() + self.cfg.followup_seconds
+            self._open_session()
             self.overlay.set("listening", "Yes?")
         else:
-            self._chime()
-            if self.brain:
-                self.brain.interrupt()  # a new request replaces whatever Claude was doing
-            self.tts.stop()
-            self.overlay.set("thinking", f"You: {command}")
-            self.jobs.put(lambda: self._ask(command))
+            if not was_in_session:
+                self._chime()  # confirm the wake-up; no beeps once the conversation is flowing
+            if self._held:
+                command, self._held = f"{self._held} {command}", ""
+            self._held_token += 1
+            if wake.trails_off(command):
+                # "Could you open, uh..." - don't jump in; wait for the rest of the sentence.
+                self._held = command
+                self._open_session()
+                self.overlay.set("listening", f"{command} ...")
+                timer = threading.Timer(self.cfg.trail_off_seconds, self._flush_held, args=(self._held_token,))
+                timer.daemon = True
+                timer.start()
+                return
+            self._dispatch(command, interrupt=addressed or barged or not self._busy)
 
-    def _route(self, text: str, in_followup: bool) -> tuple[str, str]:
-        """Decide what a transcribed utterance means: (action, command)."""
+    def _flush_held(self, token: int) -> None:
+        """The rest of the sentence never came: go with what we have."""
+        if token != self._held_token or not self._held:
+            return
+        if self.handsfree.in_speech:  # they are talking right now; that utterance will pick it up
+            return
+        command, self._held = self._held, ""
+        self._dispatch(command, interrupt=not self._busy)
+
+    def _dispatch(self, command: str, interrupt: bool) -> None:
+        """Send a request to Claude. Said by name, or over Winston's voice, it replaces whatever
+        Claude is doing; an aside during a long task waits its turn instead of derailing it."""
+        if interrupt:
+            if self.brain:
+                self.brain.interrupt()
+            self.tts.stop()
+        self.overlay.set("thinking", f"You: {command}")
+        self.jobs.put(lambda: self._ask(command))
+
+    def _route(self, text: str, in_session: bool) -> tuple[str, str, bool]:
+        """Decide what a transcribed utterance means: (action, command, said the name)."""
         if not text:
-            return "ignore", ""
+            return "ignore", "", False
         command = wake.extract_command(text, self.cfg.wake_word)
+        addressed = command is not None
         if self._confirming:
             if not self.cfg.voice_confirm:
-                return "ignore", ""
+                return "ignore", "", addressed
             answer = wake.yes_or_no(text if command is None else command)
-            return (answer, "") if answer else ("ignore", "")
+            return (answer, "", addressed) if answer else ("ignore", "", addressed)
         if command is None:
-            if not in_followup:
-                return "ignore", ""  # not addressed to the assistant: never leaves this PC
+            if not in_session:
+                return "ignore", "", False  # not addressed to the assistant: never leaves this PC
             command = text.strip()
         if wake.is_stop(command):
-            return "stop", ""
-        return ("ask", command) if command else ("attention", "")
+            return "stop", "", addressed
+        if wake.is_goodbye(command):
+            return "sleep", "", addressed
+        return ("ask", command, addressed) if command else ("attention", "", addressed)
 
     @staticmethod
     def _chime() -> None:
@@ -253,6 +366,7 @@ class App:
     def _escape(self) -> None:
         if self.brain:
             self.brain.interrupt()
+        self._barged = False
         if self.tts and self.tts.speaking:
             self.tts.stop()
         if self.recorder.active:

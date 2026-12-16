@@ -46,7 +46,10 @@ check("small screens are left alone", fit_size(1280, 720, 1600) == (1280, 720))
 pc = Computer(1600)
 shot = pc.run("screenshot", {})
 image = Image.open(io.BytesIO(base64.standard_b64decode(shot[0]["source"]["data"])))
-check("screenshot is a PNG image block", shot[0]["type"] == "image" and shot[0]["source"]["media_type"] == "image/png")
+check("screenshot is a JPEG image block", shot[0]["type"] == "image" and shot[0]["source"]["media_type"] == "image/jpeg")
+png = Computer(1600, "png").run("screenshot", {})
+check("PNG is still available", png[0]["source"]["media_type"] == "image/png")
+check("JPEG is the smaller upload", len(shot[0]["source"]["data"]) < len(png[0]["source"]["data"]))
 check("screenshot has the advertised size", image.size == (pc.shot_w, pc.shot_h), f"{image.size}")
 check("screenshot fits the image limits", computer_module._fits(*image.size, 2576))
 check("corner maps to the screen corner", pc._to_screen((pc.shot_w - 1, pc.shot_h - 1))[0] >= pc.left + pc.width - 3)
@@ -229,6 +232,37 @@ with tempfile.TemporaryDirectory() as tmp:
     finally:
         os.environ.update({k: v for k, v in saved.items() if v is not None})
 
+    # After acting, Claude is handed a screenshot without asking for one.
+    b7, requests7 = make_brain([
+        FakeStream("", [tool_use("a1", "left_click", {"coordinate": [1, 1]}, "computer"),
+                        tool_use("a2", "type", {"text": "hi"}, "computer"),
+                        tool_use("a3", "key", {"text": "Return"}, "computer")], "tool_use"),
+        FakeStream("Done.", [text_block("Done.")], "end_turn"),
+    ], tmp)
+    b7.respond("search for hi", lambda s: None)
+    res = requests7[1]["messages"][-1]["content"]
+    check("three chained actions run in one turn", b7.computer.ran == ["left_click", "type", "key", "screenshot"])
+    check("the last action's result carries the new screenshot",
+          res[2]["content"][0]["type"] == "text" and res[2]["content"][1]["type"] == "image"
+          and res[0]["content"] == "OK" and res[2]["toolset_name"] == "computer")
+    b7.cfg.auto_screenshot = False
+    b7.computer.ran.clear()
+    steps = [FakeStream("", [tool_use("n1", "left_click", {}, "computer")], "tool_use"),
+             FakeStream("Ok.", [text_block("Ok.")], "end_turn")]
+    b7.client.beta.messages.stream = lambda **kw: steps.pop(0)
+    b7.respond("click", lambda s: None)
+    check("the automatic screenshot can be switched off", b7.computer.ran == ["left_click"])
+
+    # Overheard chatter: Claude answers (ignore) and nothing is spoken.
+    spoken.clear()
+    b8, _ = make_brain([FakeStream("(ignore)", [text_block("(ignore)")], "end_turn")], tmp)
+    b8.respond("pass the salt please", spoken.append)
+    check("an (ignore) reply is not spoken and is flagged", spoken == [] and b8.ignored)
+    b8.client.beta.messages.stream = lambda **kw: FakeStream("Sure thing.", [text_block("Sure thing.")], "end_turn")
+    b8.respond("open notepad", spoken.append)
+    check("the flag clears on the next real reply", spoken == ["Sure thing."] and not b8.ignored)
+    check("low effort is the default", Config().claude_effort == "low")
+
     # Step limit.
     spoken.clear()
     b5, _ = make_brain([], tmp)
@@ -256,20 +290,83 @@ check("yes/no must be the whole utterance", wake.yes_or_no("Yes.") == "yes" and 
       and wake.yes_or_no("yes delete everything and also") is None and wake.yes_or_no("I said no way to that") is None)
 
 
-def route(text, in_followup=False, confirming=False, voice_confirm=True):
+def route(text, in_session=False, confirming=False, voice_confirm=True):
     stand_in = NS(cfg=Config(voice_confirm=voice_confirm), _confirming=confirming)
-    return App._route(stand_in, text, in_followup)
+    return App._route(stand_in, text, in_session)[:2]
 
 
 check("a wake utterance is sent to Claude", route("Hey Winston, open my calendar") == ("ask", "open my calendar"))
-check("speech without the name is ignored", route("open my calendar") == ("ignore", ""))
-check("in the follow-up window no name is needed", route("and tomorrow?", in_followup=True) == ("ask", "and tomorrow?"))
-check("'Winston, stop' stops", route("Winston, stop.") == ("stop", ""))
+check("speech without the name is ignored when asleep", route("open my calendar") == ("ignore", ""))
+check("in a conversation no name is needed", route("and tomorrow?", in_session=True) == ("ask", "and tomorrow?"))
+check("'stop' works mid-conversation without the name", route("Stop.", in_session=True) == ("stop", "")
+      and route("wait", in_session=True) == ("stop", "") and route("Winston, stop.") == ("stop", ""))
+check("'that's all' ends the conversation", route("That's all.", in_session=True) == ("sleep", "")
+      and route("thanks Winston", in_session=True) == ("sleep", ""))
 check("the bare name asks for the request", route("Hey Winston.") == ("attention", ""))
 check("during a confirmation, 'yes' answers it", route("Yes.", confirming=True) == ("yes", ""))
 check("during a confirmation, 'Winston, no' answers it", route("Winston, no.", confirming=True) == ("no", ""))
 check("during a confirmation, other speech does nothing", route("Hey Winston, open my calendar", confirming=True) == ("ignore", "")
       and route("yes I love this song", confirming=True) == ("ignore", ""))
 check("spoken approval can be switched off", route("yes", confirming=True, voice_confirm=False) == ("ignore", ""))
+check("unfinished sentences are recognised", wake.trails_off("could you open uh") and wake.trails_off("delete my college work from the")
+      and wake.trails_off("open my calendar and") and wake.trails_off("so, like,"))
+check("finished sentences are not held back", not wake.trails_off("open my Google Calendar")
+      and not wake.trails_off("what time is it?") and not wake.trails_off("delete them all"))
+
+# ---- cutting in while Winston is speaking (synthetic audio) ------------------------
+print("barge-in")
+import time as _time  # noqa: E402
+
+import numpy as np  # noqa: E402
+
+from winston.audio import FRAME, HandsFree  # noqa: E402
+
+rng = np.random.default_rng(7)
+events: list[str] = []
+hf = HandsFree(on_utterance=lambda a: events.append(f"utterance {len(a) / 16000:.1f}s"),
+               on_barge=lambda: events.append("barge"), on_discard=lambda: events.append("discard"),
+               barge_ratio=1.6)
+
+
+def feed(seconds: float, level: float, wobble: float = 0.0) -> None:
+    """Feed noise at the given loudness, optionally swelling and fading like speech."""
+    for i in range(int(seconds * 16000 / FRAME)):
+        amp = level * (1 + wobble * np.sin(i / 4))
+        hf._on_audio((rng.standard_normal(FRAME) * amp).astype(np.float32).reshape(-1, 1), FRAME, None, None)
+
+
+feed(1.0, 0.002)                      # a quiet room
+hf.set_echo(True)                     # Winston starts a reply...
+feed(0.3, 0.002)                      # ...the voice is still being generated
+hf.note_playback()
+feed(3.0, 0.05, wobble=0.3)           # Winston's own voice arriving at the microphone
+check("Winston's own voice does not interrupt her", events == [], str(events))
+feed(0.4, 0.15)                       # the user talks over it, clearly louder
+check("the user talking over her is detected within 0.4s", events == ["barge"], str(events))
+feed(1.5, 0.12)                       # the user keeps talking (playback has paused)
+feed(1.2, 0.002)                      # and stops
+_time.sleep(0.2)
+check("what the user said is captured as one utterance", len(events) == 2 and events[1].startswith("utterance"), str(events))
+
+events.clear()
+hf.set_echo(True)
+hf.note_playback()
+feed(1.0, 0.05, wobble=0.3)
+feed(0.2, 0.11)                       # a brief loud noise (a door, a cough)
+feed(1.0, 0.002)
+_time.sleep(0.2)
+check("a brief noise pauses, then is discarded", events == ["barge", "discard"], str(events))
+hf.resume_echo()                      # Winston carries on
+hf.note_playback()
+feed(1.0, 0.05, wobble=0.3)
+feed(0.3, 0.11)                       # the same loudness again
+check("the same noise does not fool her twice", events == ["barge", "discard"], str(events))
+hf.set_echo(False)
+feed(0.5, 0.002)
+events.clear()
+feed(1.0, 0.05)                       # normal speech once Winston is silent
+feed(1.2, 0.002)
+_time.sleep(0.2)
+check("normal listening works again afterwards", len(events) == 1 and events[0].startswith("utterance"), str(events))
 
 print(f"\n{passed} checks passed")

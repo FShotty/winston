@@ -9,3 +9,6 @@ pynput
 pyperclip
 sounddevice
 soundfile
+# NVIDIA graphics cards only: lets speech recognition run on the GPU. Safe to remove otherwise.
+nvidia-cublas-cu12
+nvidia-cudnn-cu12

@@ -4,6 +4,7 @@ from __future__ import annotations
 import queue
 import re
 import threading
+import time
 import urllib.request
 from typing import Callable
 
@@ -55,10 +56,24 @@ class Speaker:
         self.speed = cfg.tts_speed
         self.device = cfg.output_device
         self.on_state: Callable[[bool], None] | None = None  # called with True/False as speech starts/ends
+        self.on_playback: Callable[[], None] | None = None   # called the moment sound is about to come out
         self._queue: queue.Queue[tuple[int, str]] = queue.Queue()
         self._generation = 0  # bumping this cancels everything queued before
         self._speaking = False
+        self._paused = False
         threading.Thread(target=self._run, daemon=True).start()
+
+    @property
+    def paused(self) -> bool:
+        return self._paused
+
+    def pause(self) -> None:
+        """Fall silent at once but keep everything queued, in case the interruption was a false alarm."""
+        self._paused = True
+
+    def resume(self) -> None:
+        """Carry on after pause(), repeating the sentence that was cut off."""
+        self._paused = False
 
     @property
     def speaking(self) -> bool:
@@ -75,6 +90,7 @@ class Speaker:
     def stop(self) -> None:
         """Cut off speech now and drop anything queued."""
         self._generation += 1
+        self._paused = False
 
     def wait(self) -> None:
         self._queue.join()
@@ -90,6 +106,8 @@ class Speaker:
                     if self.on_state:
                         self.on_state(True)
                 samples, rate = self.synthesize(sentence)
+                while self._paused and generation == self._generation:
+                    time.sleep(0.05)
                 self._play(np.asarray(samples, dtype=np.float32), rate, generation)
             except Exception as exc:
                 print(f"[tts] {exc}")
@@ -102,7 +120,23 @@ class Speaker:
 
     def _play(self, samples: np.ndarray, rate: int, generation: int) -> None:
         with sd.OutputStream(samplerate=rate, channels=1, dtype="float32", device=self.device) as stream:
-            for start in range(0, len(samples), 2400):  # 100 ms slices so stop() is quick
+            start = 0
+            if self.on_playback:
+                self.on_playback()
+            while start < len(samples):  # 100 ms slices so stop() and pause() are quick
                 if generation != self._generation:
+                    stream.abort()
                     return
+                if self._paused:
+                    stream.abort()  # drop what is buffered so the silence is immediate
+                    while self._paused and generation == self._generation:
+                        time.sleep(0.05)
+                    if generation != self._generation:
+                        return
+                    stream.start()
+                    if self.on_playback:
+                        self.on_playback()
+                    start = 0  # say the interrupted sentence again from its beginning
+                    continue
                 stream.write(samples[start:start + 2400].reshape(-1, 1))
+                start += 2400

@@ -11,6 +11,18 @@ from .config import MODELS_DIR, Config
 _HALLUCINATIONS = {"", "you", "thank you.", "thanks for watching!", "thank you for watching.", ".", "bye."}
 
 
+def _expose_nvidia_dlls() -> None:
+    """Let the speech model find the CUDA libraries installed by the nvidia-* pip packages."""
+    import os
+    import sys
+    from pathlib import Path
+
+    for site in map(Path, sys.path):
+        for bin_dir in (site / "nvidia").glob("*/bin"):
+            os.add_dll_directory(str(bin_dir))
+            os.environ["PATH"] = f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}"
+
+
 class Transcriber:
     def __init__(self, cfg: Config):
         from faster_whisper import WhisperModel
@@ -22,6 +34,7 @@ class Transcriber:
         self.model = None
         attempts = []
         if cfg.stt_device in ("auto", "cuda"):
+            _expose_nvidia_dlls()
             attempts.append(("cuda", "float16"))
         if cfg.stt_device in ("auto", "cpu"):
             attempts.append(("cpu", "int8"))
