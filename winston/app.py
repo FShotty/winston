@@ -24,6 +24,10 @@ from .stt import Transcriber
 from .tts import Speaker
 
 
+# Sent to Claude when it waited for the rest of a sentence and none came.
+NOTHING_MORE = "(The user has stopped talking. Act on your best reading of what they said, or ask one short question.)"
+
+
 class App:
     def __init__(self):
         self.cfg = config_module.load()
@@ -49,6 +53,10 @@ class App:
         self._confirming = False     # an Allow/Deny dialog is open
         self._barged = False         # the user cut in and speech is paused, waiting to hear what they said
         self._reply_started = False  # Claude has said something or started acting on the current request
+        self._pending: list[str] = []    # what the user has said that Claude hasn't been sent yet
+        self._pending_lock = threading.Lock()
+        self._ask_queued = False
+        self._wait_token = 0
         self._false_barges = 0       # times this reply was paused by something that wasn't the user
         self._held = ""              # an unfinished request, waiting for the rest of the sentence
         self._held_token = 0
@@ -246,7 +254,7 @@ class App:
 
     # ---- assistant -------------------------------------------------------
 
-    def _ask(self, text: str) -> None:
+    def _ask(self, text: str, shown: bool = True) -> None:
         if wake.wants_window(text, self.name):  # no need to ask Claude for this one
             self.open_settings()
             self._say("Here you are.")
@@ -261,7 +269,8 @@ class App:
         self._busy = True
         self._reply_started = False
         mine = {"who": "you", "text": text, "time": time.time()}
-        self.activity.append(mine)
+        if shown:
+            self.activity.append(mine)
         try:
             self.brain.respond(text, self._say)
         finally:
@@ -270,8 +279,22 @@ class App:
                 self._open_session()
             elif mine in self.activity:
                 self.activity.remove(mine)
+        if self.brain.waiting:
+            # Claude thinks the sentence isn't finished. If the rest doesn't come, it must not wait forever.
+            print("[assistant] (waiting for the rest of the sentence)")
+            self._wait_token += 1
+            timer = threading.Timer(self.cfg.trail_off_seconds + 1.0, self._stop_waiting, args=(self._wait_token,))
+            timer.daemon = True
+            timer.start()
         if not self.tts.speaking:
             self._idle()
+
+    def _stop_waiting(self, token: int) -> None:
+        """Claude waited for the rest of a sentence that never came: have it answer what it has."""
+        if token != self._wait_token or self._busy or self.handsfree.in_speech or self._pending or self._held:
+            return
+        if self.brain is not None and self.brain.waiting:
+            self.jobs.put(lambda: self._ask(NOTHING_MORE, shown=False))
 
     def _confirm(self, title: str, detail: str) -> bool:
         """Claude wants to do something that needs the user's OK. Blocks until they answer."""
@@ -351,6 +374,7 @@ class App:
 
     def _on_barge(self) -> None:
         """The user started talking while Winston was speaking: go quiet and hear them out."""
+        print("[barge] you talked over her: paused to listen")
         self._barged = True
         self._speech_started = time.monotonic()
         self.tts.pause()
@@ -358,12 +382,16 @@ class App:
 
     def _on_discard(self) -> None:
         """A noise looked like speech but wasn't. If it paused Winston, carry on talking."""
+        if self._barged:
+            print("[barge] too short to be speech: carrying on")
         self._resume_speech()
         if not self.tts.speaking:
             self._idle()
 
     def _go_quiet(self) -> None:
         self._barged = False
+        if self.brain is not None:
+            self.brain.interrupt()  # otherwise the rest of the reply keeps arriving and she starts again
         self.tts.stop()
         self._open_session()
         self._idle()
@@ -372,7 +400,7 @@ class App:
         self._barged = False
         if self.tts and self.tts.paused:
             self._false_barges += 1
-            if self._false_barges >= 2:
+            if self._false_barges >= 4:
                 self.handsfree.muted = True  # the room is fooling us: stop listening until this reply ends
             self.handsfree.resume_echo()
             self.tts.resume()
@@ -424,6 +452,7 @@ class App:
             if self._held:
                 command, self._held = f"{self._held} {command}", ""
             self._held_token += 1
+            self._wait_token += 1  # the rest of the sentence arrived
             if wake.trails_off(command):
                 # "Could you open, uh..." - don't jump in; wait for the rest of the sentence.
                 self._held = command
@@ -433,10 +462,7 @@ class App:
                 timer.daemon = True
                 timer.start()
                 return
-            # Still thinking about the first half of a sentence and nothing said or done yet? Then this is
-            # the rest of it: drop that attempt and send the whole thing (the pieces join up in Claude's history).
-            continuing = self._busy and not self._reply_started
-            self._dispatch(command, interrupt=addressed or barged or continuing or not self._busy)
+            self._dispatch(command)
 
     def _flush_held(self, token: int) -> None:
         """The rest of the sentence never came: go with what we have."""
@@ -445,17 +471,30 @@ class App:
         if self.handsfree.in_speech:  # they are talking right now; that utterance will pick it up
             return
         command, self._held = self._held, ""
-        self._dispatch(command, interrupt=not self._busy)
+        self._dispatch(command)
 
-    def _dispatch(self, command: str, interrupt: bool) -> None:
-        """Send a request to Claude. Said by name, or over Winston's voice, it replaces whatever
-        Claude is doing; an aside during a long task waits its turn instead of derailing it."""
-        if interrupt:
-            if self.brain:
-                self.brain.interrupt()
-            self.tts.stop()
+    def _dispatch(self, command: str) -> None:
+        """Send what the user said to Claude. Whatever Winston is saying or doing stops: the user
+        talking always comes first. Everything said before Claude gets to it goes as one message,
+        and Claude's history joins it to the request it interrupted, so nothing is answered twice."""
+        with self._pending_lock:
+            self._pending.append(command)
+            queue_it = not self._ask_queued
+            self._ask_queued = True
+        if self.brain:
+            self.brain.interrupt()
+        self.tts.stop()
         self.overlay.set("thinking", f"You: {command}")
-        self.jobs.put(lambda: self._ask(command))
+        if queue_it:
+            self.jobs.put(self._ask_pending)
+
+    def _ask_pending(self) -> None:
+        with self._pending_lock:
+            text = " ".join(self._pending)
+            self._pending.clear()
+            self._ask_queued = False
+        if text:
+            self._ask(text)
 
     def _route(self, text: str, in_session: bool) -> tuple[str, str, bool]:
         """Decide what a transcribed utterance means: (action, command, said the name)."""

@@ -125,7 +125,9 @@ she opened, so a video started by clicking on a page isn't noticed there. Set
 
 A blue "Listening. Just talk." pill shows while the conversation is open. If you stop
 mid-sentence ("make me a..."), Winston waits for the rest instead of asking "make you what?", and if
-you carry on while she is still thinking, the two halves are sent as one request. A pause of one
+the rest never comes she answers what she has after a few seconds. Anything you say while she is
+thinking, working or talking stops her at once, and all of it is sent as one message, so pieces of a
+sentence aren't answered one by one. A pause of one
 second ends your turn; raise "Pause that ends your turn" in the Conversation settings if she still
 jumps in.
 

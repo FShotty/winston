@@ -1,6 +1,7 @@
 """Speech to text with faster-whisper. Runs fully on this PC."""
 from __future__ import annotations
 
+import re
 import sys
 import threading
 
@@ -10,6 +11,11 @@ from .config import MODELS_DIR, Config
 
 # Whisper invents these on silence or noise; drop them.
 _HALLUCINATIONS = {"", "you", "thank you.", "thanks for watching!", "thank you for watching.", ".", "bye."}
+
+
+def tidy(text: str) -> str:
+    """On a word said over and over ("no no no"), Whisper can loop and write it hundreds of times."""
+    return re.sub(r"\b(\w+)(?:[\s,.!?]+\1\b){3,}", r"\1 \1 \1", text, flags=re.IGNORECASE)
 
 
 def _expose_nvidia_dlls() -> None:
@@ -64,4 +70,5 @@ class Transcriber:
                 condition_on_previous_text=False, hotwords=self.hotwords,
             )
             text = " ".join(s.text.strip() for s in segments if s.no_speech_prob < 0.8).strip()
+        text = tidy(text)
         return "" if text.lower() in _HALLUCINATIONS else text

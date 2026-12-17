@@ -56,10 +56,10 @@ _GOODBYES = {"goodbye", "bye", "bye bye", "that's all", "thats all", "that's it"
              "thanks that's all", "thank you that's all", "go to sleep", "stop listening", "we're done", "were done",
              "i'm done", "im done", "thanks", "thank you", "thanks winston", "thank you winston", "goodnight", "good night"}
 
-# Words nobody ends a finished request on: the speaker has paused mid-thought.
-_TRAILING = {"uh", "um", "er", "erm", "hmm", "and", "but", "so", "or", "then", "because", "to", "the", "a", "an",
-             "my", "your", "for", "with", "of", "like", "on", "in", "at", "from", "into", "about", "is", "are",
-             "can", "could", "would", "please", "also", "that", "this", "if", "when", "i", "you", "we"}
+# Words nobody ends a finished request on: the speaker has paused mid-thought. Kept short on purpose:
+# many words that look unfinished end real requests ("the page I'm on", "turn it up", "thank you"), and
+# Claude judges the rest itself (it replies "(wait)").
+_TRAILING = {"uh", "um", "er", "erm", "hmm", "and", "but", "or", "because", "the", "a", "an", "my", "your"}
 
 
 def is_goodbye(command: str) -> bool:
@@ -89,7 +89,11 @@ def is_ack(command: str) -> bool:
 
 
 def is_stop(command: str) -> bool:
-    return re.sub(r"[^a-z' ]", "", command.lower()).strip() in _STOP_COMMANDS
+    said = re.sub(r"[^a-z' ]", "", command.lower()).strip()
+    if said in _STOP_COMMANDS:
+        return True
+    words = said.split()
+    return len(words) >= 2 and set(words) <= {"no", "stop", "wait"}  # "no no no", "stop stop", "wait no"
 
 
 _WINDOW_VERB = r"(open|show|pull up|bring up|launch|display|see)"

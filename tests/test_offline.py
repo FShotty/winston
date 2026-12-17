@@ -249,6 +249,7 @@ _quiet_app.brain.media_started = False
 check("and the conversation is back once it's cleared", _App._in_session(_quiet_app, 0.0))
 
 print("taking turns")
+import threading  # noqa: E402
 from winston import wake  # noqa: E402
 check("'okay, got it' said over her is an acknowledgement", wake.is_ack("Okay, got it.") and wake.is_ack("yeah yeah")
       and wake.is_ack("Mm-hmm."))
@@ -296,20 +297,50 @@ def fake_app(heard: str, **state):
     a.jobs = NS(put=lambda job: calls.append("ask"))
     a._speech_started, a._session_until, a._busy, a._session_pill = 0.0, float("inf"), False, False
     a._confirming, a._barged, a._false_barges, a._held, a._held_token, a._reply_started = False, False, 0, "", 0, False
+    a._pending, a._pending_lock, a._ask_queued, a._wait_token = [], threading.Lock(), False, 0
     a.recorder = NS(active=False)
     a._chime = lambda: None
     for k, v in state.items():
         setattr(a, k, v)
     a._on_utterance(None)
+    calls_app[0] = a
     return calls
+
+
+calls_app = [None]
 
 
 calls = fake_app("shorter so it fits on one page", _busy=True, _reply_started=False)
 check("talking on while she's still thinking restarts the request with the rest", calls == ["interrupt", "tts.stop", "ask"], str(calls))
-calls = fake_app("and also check my email", _busy=True, _reply_started=True)
-check("an aside while she's busy acting waits its turn", calls == ["ask"], str(calls))
+calls = fake_app("no, look at the page I'm on", _busy=True, _reply_started=True)
+check("talking while she's busy acting stops her at once", calls == ["interrupt", "tts.stop", "ask"], str(calls))
+app_ = calls_app[0]
+app_.stt = NS(transcribe=lambda audio: "on Overleaf")
+app_._on_utterance(None)
+check("everything said before Claude gets to it goes as one message, not one reply per piece",
+      app_._pending == ["no, look at the page I'm on", "on Overleaf"] and app_._ask_queued)
+asked = []
+app_._ask = lambda text, shown=True: asked.append(text)
+app_._ask_pending()
+check("...joined up", asked == ["no, look at the page I'm on on Overleaf"] and app_._pending == [] and not app_._ask_queued, str(asked))
+check("'no no no' stops her", wake.is_stop("No, no, no, no.") and wake.is_stop("stop stop") and not wake.is_stop("no I meant the other one"))
+check("ordinary sentence endings aren't held back", not any(wake.trails_off(s) for s in (
+    "look at the page I'm on", "turn it up", "thank you", "send it to me", "what are you up to")))
+app_.brain.waiting = True
+queued = []
+app_.jobs = NS(put=queued.append)
+app_._busy, app_._held = False, ""
+app_._stop_waiting(app_._wait_token)
+check("if the rest of a sentence never comes, she answers what she has", len(queued) == 1)
+queued.clear()
+app_._stop_waiting(app_._wait_token - 1)
+check("...but not if more was said meanwhile", queued == [])
+from winston.stt import tidy  # noqa: E402
+check("a word Whisper loops on is cut back", tidy("No " + "no " * 300 + "listen") == "No No No listen", tidy("No " + "no " * 300 + "listen")[:40])
+check("ordinary repeats are left alone", tidy("that that is it, no no") == "that that is it, no no")
 calls = fake_app("", _barged=True)
 check("cutting her off stops her for good, even if no words came through", "tts.stop" in calls and "tts.resume" not in calls, str(calls))
+check("...and stops the rest of the reply arriving, so she doesn't start again", "interrupt" in calls, str(calls))
 calls = fake_app("Okay, got it.", _barged=True, _busy=True)
 check("'okay, got it' over her voice: quiet, and nothing sent to Claude", "tts.stop" in calls and "ask" not in calls, str(calls))
 calls = fake_app("wait what about the second one", _barged=True)
