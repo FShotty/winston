@@ -42,6 +42,7 @@ class WindowServer:
         key = system.key_label
         return {
             "name": app.name,
+            "focus": self.focus_requests,  # the page replays its opening animation when this changes
             "status": {
                 "state": overlay_state, "text": overlay_text,
                 "mic": bool(app.handsfree.active),

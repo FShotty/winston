@@ -500,6 +500,7 @@ code, raw = call("/api/state", srv.token)
 state = json.loads(raw)
 check("state reports model, usage, settings and conversation", code == 200 and state["model"]["id"] == "claude-opus-5-5"
       and len(state["usage"]["daily"]) == 14 and state["settings"]["wake_word"] == "Winston" and state["activity"][0]["text"] == "<b>hi</b>")
+check("state tells the page when the window was summoned, so it can replay its opening", state["focus"] == srv.focus_requests)
 check("state never includes the API key", b"sk-ant" not in raw and b"ANTHROPIC_API_KEY" not in raw)
 code, raw = call("/api/save", srv.token, {"values": {"conversation_seconds": "lots"}})
 check("a bad value is reported and nothing is saved", json.loads(raw)["ok"] is False)
