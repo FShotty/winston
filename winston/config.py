@@ -41,6 +41,8 @@ class Config:
     voice_confirm: bool = True              # answer Allow/Deny questions by saying "yes" or "no"
     barge_in: bool = True                   # start talking and Winston pauses to listen
     barge_ratio: float = 1.6                # how much louder than Winston's own voice you must be to cut in
+    quiet_during_media: bool = True         # once a video or song Winston started is playing, stop talking and
+                                            # close the conversation, so the video isn't heard as you talking
 
     # Dictation
     dictate_trailing_space: bool = True

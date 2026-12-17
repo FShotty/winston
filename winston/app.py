@@ -85,7 +85,7 @@ class App:
         self.tts.on_playback = self.handsfree.note_playback
         try:
             self.brain = Brain(self.cfg, confirm=self._confirm,
-                               on_status=lambda text: self.overlay.set("thinking", text))
+                               on_status=lambda text: self.overlay.set("thinking", text), on_quiet=self._note)
         except Exception as exc:  # most often: no API key yet
             print(f"[brain] Claude is not connected: {exc}")
         self.hotkeys.start()
@@ -185,10 +185,18 @@ class App:
     # ---- conversation session ----------------------------------------------
 
     def _in_session(self, when: float) -> bool:
-        """During a conversation the user just talks; outside one, they must say the name."""
+        """During a conversation the user just talks; outside one, they must say the name.
+        Once a video or song Winston put on is playing, the name is needed again: otherwise the
+        video's own voices would be taken for the user."""
+        if self.brain is not None and self.brain.media_started:
+            return False
         return self._busy or when <= self._session_until
 
     def _open_session(self) -> None:
+        if self.brain is not None and self.brain.media_started:
+            # Something Winston put on is playing: its sound must not be taken for the user talking.
+            self._session_until = 0.0
+            return
         self._session_until = time.monotonic() + self.cfg.conversation_seconds
 
     def _session_watch(self) -> None:
@@ -285,6 +293,11 @@ class App:
         if self.cfg.speak_replies and self.tts:
             self.tts.say(text)
 
+    def _note(self, text: str) -> None:
+        """Part of a reply that is shown in the window but not spoken (media is playing)."""
+        print(f"[assistant, not spoken] {text}")
+        self.activity.append({"who": "winston", "text": text, "time": time.time()})
+
     def _on_speaking(self, speaking: bool) -> None:
         # With barge-in the mic stays open and listens for the user talking over the voice;
         # without it, the mic is closed so Winston doesn't hear itself.
@@ -365,6 +378,8 @@ class App:
             return
         print(f"[heard] {text!r} -> {action}")
         self._barged = False
+        if addressed and self.brain is not None:
+            self.brain.media_started = False  # they said the name: the conversation is back on
         if action in ("yes", "no"):
             self.tts.stop()
             self.overlay.answer(action == "yes")

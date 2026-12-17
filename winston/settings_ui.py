@@ -36,6 +36,8 @@ PAGES = [
             _s("trail_off_seconds", "Wait for unfinished sentences", "float", "How long to wait when you stop on \"uh\" or \"and\".",
                min=0, max=15, step=0.5, unit="seconds"),
             _s("voice_confirm", "Answer Allow / Deny by voice", "bool", "Say yes or no instead of clicking."),
+            _s("quiet_during_media", "Go quiet once a video or song starts", "bool",
+               "No talking over what it just put on. Say the name to get its attention again."),
         ]},
     ]},
     {"id": "voice", "title": "Voice", "subtitle": "How Winston sounds and hears", "groups": [

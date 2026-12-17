@@ -11,7 +11,7 @@ from typing import Callable
 import anthropic
 import pyautogui
 
-from . import system
+from . import media, system
 from . import tools as tools_module
 from . import usage
 from .computer import Computer
@@ -32,6 +32,10 @@ in a file and say where it is.
 when you really cannot tell.
 - When a task will take several steps, say in one short sentence what you are about to do before you start, \
 then say briefly how it went when you finish. Do not narrate the steps in between.
+- When what you are doing will make sound by itself (playing a video, a song, a podcast, a stream), say your \
+short sentence before you start it, and once it is playing say nothing more: end your turn with no text. The \
+user is listening to it now. Never read out a video's or song's full title, its length, timestamps, view \
+counts or channel details unless asked.
 - This is a running conversation. After you speak, the microphone stays open and the user can just answer, or \
 cut in while you are talking. Keep it moving like a quick exchange between two people.
 - The open microphone also picks up things not meant for you: other people, a video, the user thinking aloud. \
@@ -85,7 +89,7 @@ def _system_prompt(name: str) -> str:
 
 class Brain:
     def __init__(self, cfg: Config, confirm: Callable[[str, str], bool],
-                 on_status: Callable[[str], None]):
+                 on_status: Callable[[str], None], on_quiet: Callable[[str], None] | None = None):
         self.cfg = cfg
         self.client = anthropic.Anthropic()  # reads ANTHROPIC_API_KEY, or an `ant auth login` profile
         self.computer = Computer(cfg.screenshot_max_edge, cfg.screenshot_format)
@@ -93,6 +97,12 @@ class Brain:
         self.on_status = on_status
         self.cancel = threading.Event()
         self.ignored = False  # the last thing heard was judged not to be addressed to the assistant
+        # Once a video or song this request started is playing, the rest of the reply is shown, not spoken.
+        self.media_started = False
+        self.on_quiet = on_quiet or (lambda text: print(f"[quiet] {text}"))
+        self.is_playing = media.playing  # replaced in tests
+        self._was_playing: bool | None = None
+        self._acted = False
         self.messages: list[dict] = []
         self._last_used = 0.0
         self._context_tokens = 0
@@ -116,6 +126,10 @@ class Brain:
         """Handle one spoken request. Calls say(sentence) as the reply arrives."""
         self.cancel.clear()
         self.ignored = False
+        self.media_started = False
+        self._acted = False
+        self._was_playing = self.is_playing() if self.cfg.quiet_during_media else None
+        say = self._quiet_after_media(say)
         idle = time.monotonic() - self._last_used
         if idle > self.cfg.conversation_idle_minutes * 60 or self._context_tokens > 200_000:
             self.reset()  # start fresh rather than edit history, which would invalidate earlier thinking
@@ -158,6 +172,18 @@ class Brain:
                 say("Something went wrong on my side. The details are in the console window.")
         finally:
             self._last_used = time.monotonic()
+
+    def _quiet_after_media(self, say: Callable[[str], None]) -> Callable[[str], None]:
+        """Wrap say() so nothing is spoken over a video or song this request started."""
+        def speak(text: str) -> None:
+            if self.cfg.quiet_during_media and not self.media_started and self._acted and self._was_playing is False:
+                if self.is_playing():  # e.g. Claude clicked a video and it began playing
+                    self.media_started = True
+            if self.media_started:
+                self.on_quiet(text)
+            else:
+                say(text)
+        return speak
 
     # ---- conversation bookkeeping ----------------------------------------
 
@@ -274,11 +300,14 @@ class Brain:
                             acted = None
                         elif call.name != "cursor_position":
                             acted = result
+                            self._acted = True
                             if call.name != "wait":
                                 time.sleep(0.2)  # let the UI react before the next action
                     elif call.name in tools_module.NAMES:
                         self.on_status(self.tools.describe(call.name, call.input))
                         result["content"] = self.tools.run(call.name, call.input)
+                        if call.name == "open" and self.cfg.quiet_during_media and media.starts_playback(str(call.input.get("target", ""))):
+                            self.media_started = True
                     else:
                         raise ValueError(f"Unknown tool: {call.name}")
                 except Exception as exc:

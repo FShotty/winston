@@ -174,6 +174,7 @@ def make_brain(script, tmp):
     cfg = Config(workspace=str(Path(tmp) / "ws"))
     b = brain_module.Brain(cfg, confirm=lambda t, d: True, on_status=lambda s: None)
     b.computer = FakeComputer()
+    b.is_playing = lambda: None  # never ask this PC what it is playing
     requests = []
 
     def stream(**kwargs):
@@ -186,6 +187,66 @@ def make_brain(script, tmp):
     b.client = NS(beta=NS(messages=NS(stream=stream)))
     return b, requests
 
+
+print("talking over media")
+from winston import media  # noqa: E402
+
+check("video and song addresses are recognised", all(media.starts_playback(u) for u in (
+    "https://www.youtube.com/watch?v=dQw", "https://youtu.be/abc", "https://open.spotify.com/track/1", "spotify:track:1")))
+check("searches, mail and programs are not", not any(media.starts_playback(u) for u in (
+    "https://www.youtube.com/results?search_query=lofi", "https://mail.google.com", "notepad", "https://www.youtube.com/")))
+with tempfile.TemporaryDirectory() as tmp:
+    spoken, shown = [], []
+    bm, _ = make_brain([
+        FakeStream("Putting it on. ", [text_block("Putting it on. "),
+                                       tool_use("m1", "open", {"target": "https://www.youtube.com/watch?v=abc"})], "tool_use"),
+        FakeStream("Now playing Lofi Beats, 12 minutes 30 seconds.", [text_block("Now playing Lofi Beats, 12 minutes 30 seconds.")], "end_turn"),
+    ], tmp)
+    bm.tools._open = lambda target: "Opened."  # don't really open a browser
+    bm.on_quiet = shown.append
+    bm.respond("play lofi on youtube", spoken.append)
+    check("after opening a video, the rest of the reply isn't spoken", spoken == ["Putting it on."] and bm.media_started, str(spoken))
+    check("it is still shown in the window", shown == ["Now playing Lofi Beats, 12 minutes 30 seconds."], str(shown))
+
+    spoken.clear(); shown.clear()
+    state = {"playing": False}
+    bc, _ = make_brain([
+        FakeStream("On it. ", [text_block("On it. "), tool_use("c1", "left_click", {"coordinate": [5, 5]}, "computer")], "tool_use"),
+        FakeStream("It's playing now.", [text_block("It's playing now.")], "end_turn"),
+    ], tmp)
+    bc.is_playing = lambda: state["playing"]
+    original_run = bc.computer.run
+    bc.computer.run = lambda name, args: (state.update(playing=True), original_run(name, args))[1]  # the click starts a video
+    bc.on_quiet = shown.append
+    bc.respond("play the first video", spoken.append)
+    check("a video started by a click is noticed too", spoken == ["On it."] and shown == ["It's playing now."], f"{spoken} {shown}")
+
+    spoken.clear(); shown.clear()
+    state["playing"] = True  # music was already on before the request
+    bd, _ = make_brain([
+        FakeStream("Done.", [text_block("Done."), tool_use("d1", "left_click", {"coordinate": [5, 5]}, "computer")], "tool_use"),
+        FakeStream("Your email is open.", [text_block("Your email is open.")], "end_turn"),
+    ], tmp)
+    bd.is_playing = lambda: state["playing"]
+    bd.respond("open my email", spoken.append)
+    check("music that was already playing doesn't silence her", spoken == ["Done.", "Your email is open."], str(spoken))
+    bd.cfg.quiet_during_media = False
+    bm2, _ = make_brain([
+        FakeStream("Putting it on. ", [text_block("Putting it on. "),
+                                       tool_use("m1", "open", {"target": "https://youtu.be/abc"})], "tool_use"),
+        FakeStream("Enjoy.", [text_block("Enjoy.")], "end_turn")], tmp)
+    bm2.cfg.quiet_during_media = False
+    bm2.tools._open = lambda target: "Opened."
+    spoken.clear()
+    bm2.respond("play it", spoken.append)
+    check("the setting turns it off", spoken == ["Putting it on.", "Enjoy."] and not bm2.media_started, str(spoken))
+
+from winston.app import App as _App  # noqa: E402
+
+_quiet_app = NS(brain=NS(media_started=True), _busy=True, _session_until=float("inf"))
+check("while a video she started plays, the name is needed again", not _App._in_session(_quiet_app, 0.0))
+_quiet_app.brain.media_started = False
+check("and the conversation is back once it's cleared", _App._in_session(_quiet_app, 0.0))
 
 print("agent loop")
 with tempfile.TemporaryDirectory() as tmp:

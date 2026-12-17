@@ -12,6 +12,11 @@ pystray
 pywebview
 sounddevice
 soundfile
+# Windows only: lets Winston tell when a video or song has started playing, so she doesn't talk over it.
+winrt-runtime; sys_platform == "win32"
+winrt-Windows.Foundation; sys_platform == "win32"
+winrt-Windows.Foundation.Collections; sys_platform == "win32"
+winrt-Windows.Media.Control; sys_platform == "win32"
 # NVIDIA graphics cards only (never a Mac): lets speech recognition run on the GPU. Safe to remove otherwise.
 nvidia-cublas-cu12; sys_platform != "darwin"
 nvidia-cudnn-cu12; sys_platform != "darwin"

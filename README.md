@@ -114,6 +114,14 @@ No keys needed. Say the name once to start a conversation, then just talk.
 | "That's all" / "Thanks" / "Goodbye" | Ends the conversation; Winston waits for its name again. |
 | "Yes" / "No" | Answers an Allow/Deny question. |
 
+When Winston puts on a video or a song, she says one short sentence and then goes quiet once it
+starts playing, so she doesn't talk over it. The conversation closes at the same time, so the
+video's voices aren't taken for yours: say "Hey Winston" to get her attention again. Anything
+else she had to say is shown in the window instead. On Windows she can tell when playback has
+started (from the media controls Windows shows by the volume); on a Mac she goes by the address
+she opened, so a video started by clicking on a page isn't noticed there. Set
+`quiet_during_media` to `false` to switch this off.
+
 A blue "Listening. Just talk." pill shows while the conversation is open. If you pause on a word
 like "uh", "and" or "the", Winston waits a few seconds for the rest instead of jumping in.
 
