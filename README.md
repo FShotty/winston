@@ -109,7 +109,8 @@ No keys needed. Say the name once to start a conversation, then just talk.
 |---|---|
 | "Hey Winston, open my Google Calendar" | A beep, then Winston does it and tells you how it went. |
 | (anything, for 45 seconds after Winston last spoke) | The conversation stays open: no name needed. |
-| (start talking while Winston is speaking) | Winston pauses and listens. If it was just a noise, it carries on. |
+| (start talking while Winston is speaking) | Winston stops and listens, and doesn't pick up where she left off. A short noise (a cough, a door) doesn't count. |
+| "Okay" / "Got it" (while Winston is speaking) | She just stops. |
 | "Stop" / "Wait" | Halts whatever it is doing. |
 | "That's all" / "Thanks" / "Goodbye" | Ends the conversation; Winston waits for its name again. |
 | "Yes" / "No" | Answers an Allow/Deny question. |
@@ -122,8 +123,11 @@ started (from the media controls Windows shows by the volume); on a Mac she goes
 she opened, so a video started by clicking on a page isn't noticed there. Set
 `quiet_during_media` to `false` to switch this off.
 
-A blue "Listening. Just talk." pill shows while the conversation is open. If you pause on a word
-like "uh", "and" or "the", Winston waits a few seconds for the rest instead of jumping in.
+A blue "Listening. Just talk." pill shows while the conversation is open. If you stop
+mid-sentence ("make me a..."), Winston waits for the rest instead of asking "make you what?", and if
+you carry on while she is still thinking, the two halves are sent as one request. A pause of one
+second ends your turn; raise "Pause that ends your turn" in the Conversation settings if she still
+jumps in.
 
 Everything the microphone hears is transcribed on your PC. Outside a conversation, only speech
 that starts with the name is sent to Claude. During one, everything said near the microphone is

@@ -78,6 +78,16 @@ def trails_off(text: str) -> bool:
     return _clean(words[-1]) in _TRAILING
 
 
+# Said over Winston while she talks, these mean "got it, you can stop", not a new request.
+_ACKS = {"okay", "ok", "okay okay", "ok ok", "yeah", "yeah yeah", "yep", "yes", "got it", "i got it", "alright",
+         "all right", "right", "sure", "cool", "fine", "mm hmm", "mhm", "mmhmm", "uh huh", "i know", "okay thanks",
+         "ok thanks", "okay got it", "yeah got it", "understood", "perfect", "great", "nice", "good"}
+
+
+def is_ack(command: str) -> bool:
+    return " ".join(re.sub(r"[^a-z' ]", " ", command.lower()).split()) in _ACKS
+
+
 def is_stop(command: str) -> bool:
     return re.sub(r"[^a-z' ]", "", command.lower()).strip() in _STOP_COMMANDS
 

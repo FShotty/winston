@@ -48,6 +48,7 @@ class App:
         self._session_pill = False   # the "listening" pill is showing
         self._confirming = False     # an Allow/Deny dialog is open
         self._barged = False         # the user cut in and speech is paused, waiting to hear what they said
+        self._reply_started = False  # Claude has said something or started acting on the current request
         self._false_barges = 0       # times this reply was paused by something that wasn't the user
         self._held = ""              # an unfinished request, waiting for the rest of the sentence
         self._held_token = 0
@@ -85,7 +86,7 @@ class App:
         self.tts.on_playback = self.handsfree.note_playback
         try:
             self.brain = Brain(self.cfg, confirm=self._confirm,
-                               on_status=lambda text: self.overlay.set("thinking", text), on_quiet=self._note)
+                               on_status=self._on_status, on_quiet=self._note)
         except Exception as exc:  # most often: no API key yet
             print(f"[brain] Claude is not connected: {exc}")
         self.hotkeys.start()
@@ -258,6 +259,7 @@ class App:
             return
         self.overlay.set("thinking", f"You: {text}")
         self._busy = True
+        self._reply_started = False
         mine = {"who": "you", "text": text, "time": time.time()}
         self.activity.append(mine)
         try:
@@ -288,10 +290,16 @@ class App:
             self.jobs.put(lambda: (self.brain.reset(), self._idle("Started a new conversation")))
 
     def _say(self, text: str) -> None:
+        self._reply_started = True
         print(f"[assistant] {text}")
         self.activity.append({"who": "winston", "text": text, "time": time.time()})
         if self.cfg.speak_replies and self.tts:
             self.tts.say(text)
+
+    def _on_status(self, text: str) -> None:
+        if text != "Thinking...":  # a tool is running: Claude has started acting
+            self._reply_started = True
+        self.overlay.set("thinking", text)
 
     def _note(self, text: str) -> None:
         """Part of a reply that is shown in the window but not spoken (media is playing)."""
@@ -354,6 +362,12 @@ class App:
         if not self.tts.speaking:
             self._idle()
 
+    def _go_quiet(self) -> None:
+        self._barged = False
+        self.tts.stop()
+        self._open_session()
+        self._idle()
+
     def _resume_speech(self) -> None:
         self._barged = False
         if self.tts and self.tts.paused:
@@ -372,10 +386,15 @@ class App:
         text = self.stt.transcribe(audio)
         action, command, addressed = self._route(text, in_session=was_in_session)
         if action == "ignore":
-            self._resume_speech()  # a cough or background voice: finish the sentence
-            if not self.tts.speaking:
-                self._idle()
+            if barged and self.cfg.quiet_when_cut_off:
+                self._go_quiet()  # they talked over her, even if it didn't come out as words: stay quiet
+            else:
+                self._resume_speech()  # a background voice: finish the sentence
+                if not self.tts.speaking:
+                    self._idle()
             return
+        if barged and action == "ask" and self.cfg.quiet_when_cut_off and wake.is_ack(command):
+            action = "stop"  # "okay, got it" said over her: stop talking, nothing to answer
         print(f"[heard] {text!r} -> {action}")
         self._barged = False
         if addressed and self.brain is not None:
@@ -414,7 +433,10 @@ class App:
                 timer.daemon = True
                 timer.start()
                 return
-            self._dispatch(command, interrupt=addressed or barged or not self._busy)
+            # Still thinking about the first half of a sentence and nothing said or done yet? Then this is
+            # the rest of it: drop that attempt and send the whole thing (the pieces join up in Claude's history).
+            continuing = self._busy and not self._reply_started
+            self._dispatch(command, interrupt=addressed or barged or continuing or not self._busy)
 
     def _flush_held(self, token: int) -> None:
         """The rest of the sentence never came: go with what we have."""
@@ -464,7 +486,7 @@ class App:
         if self.brain:
             self.brain.interrupt()
         self._barged = False
-        if self.tts and self.tts.speaking:
+        if self.tts and (self.tts.speaking or self.tts.paused):
             self.tts.stop()
         if self.recorder.active:
             self._cancel_recording()

@@ -35,11 +35,12 @@ class Config:
     # only what you say after the name is sent to Claude.
     wake_word: str = "Winston"              # also the assistant's name
     listen_on_start: bool = True            # start with the microphone listening for the wake word
-    silence_ms: int = 800                   # pause that ends an utterance
+    silence_ms: int = 1000                  # pause that ends an utterance
     conversation_seconds: int = 45          # after a reply, keep listening this long without needing the name
     trail_off_seconds: float = 3.0          # if you stop on "uh" / "and" / "the", wait this long for the rest
     voice_confirm: bool = True              # answer Allow/Deny questions by saying "yes" or "no"
     barge_in: bool = True                   # start talking and Winston pauses to listen
+    quiet_when_cut_off: bool = True         # once you talk over her, she stays quiet (no picking up where she left off)
     barge_ratio: float = 1.6                # how much louder than Winston's own voice you must be to cut in
     quiet_during_media: bool = True         # once a video or song Winston started is playing, stop talking and
                                             # close the conversation, so the video isn't heard as you talking

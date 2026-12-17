@@ -26,11 +26,14 @@ PAGES = [
         {"title": "Getting its attention", "rows": [
             _s("wake_word", "Name", "text", "Say \"Hey\" and this name to start a conversation."),
             _s("listen_on_start", "Listen for the name on startup", "bool", "When off, start it with the hotkey or the tray icon."),
+            _s("silence_ms", "Pause that ends your turn", "int", "How long you can stop mid-sentence before Winston answers. Raise it if she still jumps in.",
+               min=400, max=3000, unit="ms"),
             _s("conversation_seconds", "Stay listening after a reply", "int", "How long you can keep talking without the name. 0 always needs the name.",
                min=0, max=600, unit="seconds"),
         ]},
         {"title": "Interruptions", "rows": [
             _s("barge_in", "Pause when I talk over it", "bool", "Start speaking and it goes quiet to listen."),
+            _s("quiet_when_cut_off", "Stay quiet once I cut in", "bool", "Talking over Winston ends what she was saying for good."),
             _s("barge_ratio", "Cut-in sensitivity", "float", "Raise if it pauses by itself. Lower if it doesn't hear you cut in.",
                min=1.1, max=5, step=0.1),
             _s("trail_off_seconds", "Wait for unfinished sentences", "float", "How long to wait when you stop on \"uh\" or \"and\".",

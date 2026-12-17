@@ -248,6 +248,75 @@ check("while a video she started plays, the name is needed again", not _App._in_
 _quiet_app.brain.media_started = False
 check("and the conversation is back once it's cleared", _App._in_session(_quiet_app, 0.0))
 
+print("taking turns")
+from winston import wake  # noqa: E402
+check("'okay, got it' said over her is an acknowledgement", wake.is_ack("Okay, got it.") and wake.is_ack("yeah yeah")
+      and wake.is_ack("Mm-hmm."))
+check("a real request is not", not wake.is_ack("okay open my email") and not wake.is_ack("") and not wake.is_ack("got it, now play music"))
+with tempfile.TemporaryDirectory() as tmp:
+    spoken = []
+    bw, reqs = make_brain([FakeStream("(wait)", [text_block("(wait)")], "end_turn"),
+                           FakeStream("Here's your sandwich recipe.", [text_block("Here's your sandwich recipe.")], "end_turn")], tmp)
+    bw.respond("make me a", spoken.append)
+    check("half a sentence gets no reply out loud", spoken == [] and bw.waiting and not bw.ignored, str(spoken))
+    bw.respond("sandwich", spoken.append)
+    sent = reqs[1]["messages"]
+    check("the rest arrives with the first half still in the conversation",
+          [m["role"] for m in sent] == ["user", "assistant", "user"] and sent[-1]["content"][0]["text"] == "sandwich"
+          and "make me a" in sent[0]["content"][0]["text"] and spoken == ["Here's your sandwich recipe."] and not bw.waiting)
+    check("Claude is told to wait, not ask 'Make me what?'", "(wait)" in brain_module.SYSTEM and "three-word question" not in brain_module.SYSTEM)
+
+    # The user carries on talking while Claude is still thinking about the first half: that attempt is
+    # dropped, and the two halves reach Claude as one message.
+    spoken.clear()
+    holder = {}
+    bj, reqs = make_brain([FakeStream("Make it what?", [text_block("Make it what?")], "end_turn",
+                                      on_text=lambda: holder["b"].interrupt()),
+                           FakeStream("Done.", [text_block("Done.")], "end_turn")], tmp)
+    holder["b"] = bj
+    bj.respond("um just make it", spoken.append)
+    bj.respond("shorter so it fits on one page", spoken.append)
+    last = reqs[1]["messages"]
+    check("a dropped first half and the rest join into one request",
+          len(last) == 1 and [c["text"].split("] ")[-1] for c in last[0]["content"]] == ["um just make it", "shorter so it fits on one page"]
+          and spoken == ["Done."], f"{spoken} {last}")
+
+
+def fake_app(heard: str, **state):
+    """An App with stand-ins for the microphone, voice and Claude, to test what it does with what it hears."""
+    calls = []
+    a = _App.__new__(_App)
+    a.cfg = Config(); a.name = "Winston"
+    a.stt = NS(transcribe=lambda audio: heard)
+    a.tts = NS(stop=lambda: calls.append("tts.stop"), resume=lambda: calls.append("tts.resume"), pause=lambda: None,
+               speaking=False, paused=True)
+    a.brain = NS(interrupt=lambda: calls.append("interrupt"), media_started=False, ignored=False)
+    a.overlay = NS(set=lambda *x: None, answer=lambda v: None)
+    a.handsfree = NS(active=True, in_speech=False, muted=False, resume_echo=lambda: calls.append("resume_echo"))
+    a.jobs = NS(put=lambda job: calls.append("ask"))
+    a._speech_started, a._session_until, a._busy, a._session_pill = 0.0, float("inf"), False, False
+    a._confirming, a._barged, a._false_barges, a._held, a._held_token, a._reply_started = False, False, 0, "", 0, False
+    a.recorder = NS(active=False)
+    a._chime = lambda: None
+    for k, v in state.items():
+        setattr(a, k, v)
+    a._on_utterance(None)
+    return calls
+
+
+calls = fake_app("shorter so it fits on one page", _busy=True, _reply_started=False)
+check("talking on while she's still thinking restarts the request with the rest", calls == ["interrupt", "tts.stop", "ask"], str(calls))
+calls = fake_app("and also check my email", _busy=True, _reply_started=True)
+check("an aside while she's busy acting waits its turn", calls == ["ask"], str(calls))
+calls = fake_app("", _barged=True)
+check("cutting her off stops her for good, even if no words came through", "tts.stop" in calls and "tts.resume" not in calls, str(calls))
+calls = fake_app("Okay, got it.", _barged=True, _busy=True)
+check("'okay, got it' over her voice: quiet, and nothing sent to Claude", "tts.stop" in calls and "ask" not in calls, str(calls))
+calls = fake_app("wait what about the second one", _barged=True)
+check("a real question over her voice stops her and gets answered", "tts.stop" in calls and "ask" in calls and "tts.resume" not in calls, str(calls))
+calls = fake_app("", _barged=True, cfg=Config(quiet_when_cut_off=False))
+check("with the setting off, she carries on after a false alarm", "tts.resume" in calls, str(calls))
+
 print("agent loop")
 with tempfile.TemporaryDirectory() as tmp:
     spoken: list[str] = []

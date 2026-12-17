@@ -40,8 +40,12 @@ counts or channel details unless asked.
 cut in while you are talking. Keep it moving like a quick exchange between two people.
 - The open microphone also picks up things not meant for you: other people, a video, the user thinking aloud. \
 If what you heard is clearly not addressed to you, reply with exactly (ignore) and nothing else.
-- If a request arrives in pieces or stops mid-sentence, put the pieces together; if it is still incomplete, ask \
-a three-word question rather than guessing.
+- People pause mid-sentence to think. If what you heard stops mid-thought ("make me a", "could you go back to \
+the Drive and", "um just make it") or is only filler ("um", "so"), reply with exactly (wait) and nothing else: \
+the rest is coming and will arrive as the next message. Never answer a half sentence with a question like \
+"Make me what?" or "And what?". When the rest arrives, treat all the pieces as one request.
+- If the user talks over you, you were cut off and they did not hear the rest. Do not repeat it or apologise; \
+answer only what they just said, briefly.
 
 How to act:
 - You can see and control the screen (screenshot, mouse, keyboard), and you have direct tools: `open` for \
@@ -97,6 +101,7 @@ class Brain:
         self.on_status = on_status
         self.cancel = threading.Event()
         self.ignored = False  # the last thing heard was judged not to be addressed to the assistant
+        self.waiting = False  # the last thing heard was half a sentence: Claude is waiting for the rest
         # Once a video or song this request started is playing, the rest of the reply is shown, not spoken.
         self.media_started = False
         self.on_quiet = on_quiet or (lambda text: print(f"[quiet] {text}"))
@@ -126,6 +131,7 @@ class Brain:
         """Handle one spoken request. Calls say(sentence) as the reply arrives."""
         self.cancel.clear()
         self.ignored = False
+        self.waiting = False
         self.media_started = False
         self._acted = False
         self._was_playing = self.is_playing() if self.cfg.quiet_during_media else None
@@ -267,12 +273,15 @@ class Brain:
                     if not match:
                         break
                     sentence, buffer = buffer[:match.end()].strip(), buffer[match.end():]
-                    if sentence and sentence.strip("(). ").lower() != "ignore":
+                    if sentence and sentence.strip("(). ").lower() not in ("ignore", "wait"):
                         say(sentence)
             if self.cancel.is_set():
                 return None
-            if buffer.strip("(). \n").lower() == "ignore":
+            word = buffer.strip("(). \n").lower()
+            if word == "ignore":
                 self.ignored = True
+            elif word == "wait":
+                self.waiting = True
             elif buffer.strip():
                 say(buffer.strip())
             return stream.get_final_message()
